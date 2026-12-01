@@ -35,7 +35,7 @@ entrevista se guarda en el teléfono y se envía sola al servidor apenas vuelve 
 Cada entrevista tiene un identificador aleatorio que crea el propio teléfono: solo
 puede seguir editándola quien la está respondiendo, y una vez el equipo la marca como
 **revisada** deja de aceptar cambios. Las rutas abiertas tienen un tope de envíos por
-IP por hora (`LIMITE_POR_IP`, 120 por defecto) para evitar abusos.
+IP por hora (`LIMITE_POR_IP`, 120 por defecto) para evitar abusos. Los guardados de una entrevista que ya existe se cuentan aparte (`LIMITE_POR_ENTREVISTA`, 3000).
 
 ### Código de acceso en el enlace
 
@@ -138,6 +138,21 @@ Desde el panel, o directamente por API con la sesión iniciada:
   propuesta de la IA y la decisión del equipo lado a lado
 
 Los CSV usan `;` como separador y llevan BOM, así que Excel en español los abre bien.
+
+## Caracterización
+
+La pestaña **Caracterización** del panel responde las preguntas del Excel «Categorías de análisis».
+Las cuatro del dibujo (organización familiar, red de apoyo, mascotas y cómo las consideran) se
+clasifican con reglas fijas, sin IA, en `app/caracterizacion.py`. Si el dibujo no alcanza para
+decidir, la familia queda **por revisar a mano** con su motivo. El equipo puede confirmar o cambiar
+cualquiera; solo esa decisión se guarda (tabla `caracterizaciones`, que se crea sola). Si el dibujo
+cambia después, la ficha vuelve a pedir revisión. Por defecto no se cuentan los borradores.
+
+Las 19 preguntas de texto libre las clasifica la IA (`app/caracterizador.py`), con las categorías de
+`app/preguntas_texto.py`: se clasifican solas al enviar una entrevista, o con «Clasificar con IA» en el
+panel para las que ya estaban. Son hasta cuatro consultas por entrevista. Todas se pueden cambiar a
+mano. Si se cambian las categorías o reglas de una pregunta, hay que subir su `version`. A OpenAI van
+solo las respuestas, sin la ficha.
 
 ## Clasificación por dimensiones
 

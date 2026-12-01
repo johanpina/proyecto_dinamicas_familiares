@@ -70,7 +70,8 @@ async function descargar(cual){
     "x-json": ["/exportar/entrevistas.json", "entrevistas.json"],
     "x-resp": ["/exportar/respuestas.csv", "respuestas.csv"],
     "x-pers": ["/exportar/personas.csv", "personas.csv"],
-    "x-clas": ["/exportar/clasificaciones.csv", "clasificaciones.csv"]
+    "x-clas": ["/exportar/clasificaciones.csv", "clasificaciones.csv"],
+    "ca-csv": ["/exportar/caracterizacion.csv", "caracterizacion.csv"]
   };
   const [ruta, nombre] = rutas[cual];
   try{

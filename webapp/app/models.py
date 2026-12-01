@@ -144,3 +144,44 @@ class Clasificacion(Base):
     @property
     def categoria(self) -> str | None:
         return self.categoria_final or self.categoria_ia
+
+
+class Caracterizacion(Base):
+    """Lo que decidió el equipo en una pregunta de caracterización. La propuesta
+    automática no se guarda: se calcula del dibujo. Sin fila (o con `valores` vacío),
+    vale la propuesta. `huella` es la del dibujo que el equipo vio al decidir."""
+
+    __tablename__ = "caracterizaciones"
+    __table_args__ = (UniqueConstraint("entrevista_id", "pregunta", name="uq_caracterizacion"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    entrevista_id: Mapped[str] = mapped_column(ForeignKey("entrevistas.id", ondelete="CASCADE"), index=True)
+    pregunta: Mapped[str] = mapped_column(String(40), index=True)
+    valores: Mapped[list] = mapped_column(JSON, default=list)
+    marcas: Mapped[list] = mapped_column(JSON, default=list)
+    huella: Mapped[str] = mapped_column(String(40), default="")
+    motivo: Mapped[str] = mapped_column(Text, default="")
+    revisada_por: Mapped[str] = mapped_column(String(120), default="")
+    revisada_en: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    historial: Mapped[list] = mapped_column(JSON, default=list)
+
+
+class CaracterizacionIA(Base):
+    """Lo que propuso la IA en una pregunta de texto libre. Volver a clasificar la
+    reemplaza; la decisión del equipo vive aparte, en `caracterizaciones`."""
+
+    __tablename__ = "caracterizaciones_ia"
+    __table_args__ = (UniqueConstraint("entrevista_id", "pregunta", name="uq_caracterizacion_ia"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    entrevista_id: Mapped[str] = mapped_column(ForeignKey("entrevistas.id", ondelete="CASCADE"), index=True)
+    pregunta: Mapped[str] = mapped_column(String(40), index=True)
+    valores: Mapped[list] = mapped_column(JSON, default=list)      # vacío = la IA no pudo decidir
+    marcas: Mapped[list] = mapped_column(JSON, default=list)
+    evidencias: Mapped[list] = mapped_column(JSON, default=list)
+    justificacion: Mapped[str] = mapped_column(Text, default="")
+    confianza: Mapped[str] = mapped_column(String(10), default="")
+    modelo: Mapped[str] = mapped_column(String(60), default="")
+    version_reglas: Mapped[str] = mapped_column(String(40), default="")
+    huella: Mapped[str] = mapped_column(String(40), default="")
+    clasificada_en: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

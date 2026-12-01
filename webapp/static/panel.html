@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Panel de revisión — Familia, diversidad y territorio</title>
 <link rel="icon" href="/static/img/ucaldas.png">
-<link rel="stylesheet" href="/static/css/app.css?v=20261125a">
+<link rel="stylesheet" href="/static/css/app.css?v=20261201d">
 <style>main{max-width:1140px}</style>
 <!-- ?v=… obliga al navegador a bajar los archivos nuevos tras cada cambio: súbalo al modificarlos -->
 </head>
@@ -42,6 +42,7 @@
     <nav class="pestanas" role="tablist" aria-label="Secciones del panel">
       <button type="button" role="tab" id="tab-entrevistas" aria-selected="true" aria-controls="vista-entrevistas">Entrevistas</button>
       <button type="button" role="tab" id="tab-clasificacion" aria-selected="false" aria-controls="vista-clasificacion">Clasificación</button>
+      <button type="button" role="tab" id="tab-caracterizacion" aria-selected="false" aria-controls="vista-caracterizacion">Caracterización <span class="ca-globo oculto" id="ca-globo"></span></button>
     </nav>
 
     <div class="tarjeta" id="vista-entrevistas" role="tabpanel" aria-labelledby="tab-entrevistas">
@@ -116,8 +117,79 @@
         <div style="overflow-x:auto"><table class="tabla" id="cl-tabla"></table></div>
       </details>
     </div>
+
+    <!-- Caracterización: las preguntas del Excel «Categorías de análisis» -->
+    <div class="tarjeta oculto" id="vista-caracterizacion" role="tabpanel" aria-labelledby="tab-caracterizacion">
+      <div class="gorro">Caracterización</div>
+      <label class="mini" for="ca-pregunta">Pregunta</label>
+      <select id="ca-pregunta"></select>
+      <h2 class="titulo" id="ca-titulo" style="margin-top:16px"></h2>
+      <p class="bajada" id="ca-pregunta-texto"></p>
+
+      <div class="ca-alerta oculto" id="ca-alerta" role="status">
+        <b id="ca-alerta-n"></b><span id="ca-alerta-texto"></span><span class="crece"></span>
+        <button type="button" class="btn chico" id="ca-alerta-btn"></button>
+      </div>
+
+      <div class="ca-alerta ca-ia oculto" id="ca-ia" role="status">
+        <span id="ca-ia-texto"></span><span class="crece"></span>
+        <button type="button" class="btn chico pri" id="ca-ia-btn"></button>
+      </div>
+
+      <div class="filtros">
+        <select id="ca-municipio" aria-label="Municipio"></select>
+        <select id="ca-zona" aria-label="Zona"></select>
+        <select id="ca-identidad" aria-label="Participante"></select>
+        <select id="ca-tipo" aria-label="Categoría"></select>
+        <select id="ca-revision" aria-label="Revisión">
+          <option value="">Toda la revisión</option>
+          <option value="revisar">Por revisar a mano</option>
+          <option value="propuesta">Propuesta sin confirmar</option>
+          <option value="equipo">Vistas por el equipo</option>
+          <option value="cambiada">Cambiadas por el equipo</option>
+        </select>
+        <select id="ca-confianza" aria-label="Confianza de la IA">
+          <option value="">Toda confianza de la IA</option>
+          <option value="alta">Confianza alta</option>
+          <option value="media">Confianza media</option>
+          <option value="baja">Confianza baja</option>
+        </select>
+        <label class="ca-check"><input type="checkbox" id="ca-borradores"> Incluir borradores</label>
+        <button type="button" class="btn chico texto" id="ca-limpiar">Limpiar</button>
+      </div>
+
+      <div class="ca-caja-frase">
+        <p id="ca-frase" aria-live="polite"></p>
+        <button type="button" class="btn chico" id="ca-copiar">Copiar frase</button>
+      </div>
+      <div id="ca-barras"></div>
+      <details class="cl-tabla-caja"><summary>Qué significa cada categoría</summary><ul id="ca-definiciones"></ul></details>
+
+      <div class="ca-sub"><h3 id="ca-cuantas"></h3><span class="crece"></span>
+        <button type="button" class="btn chico" id="ca-csv">⬇ Caracterización CSV</button></div>
+      <div id="ca-fichas"></div>
+      <button type="button" class="btn ancho oculto" id="ca-mas" style="margin-top:12px">Ver más</button>
+    </div>
   </main>
 </section>
+
+<!-- Cambiar la categoría de una familia -->
+<dialog id="ca-dlg" aria-labelledby="ca-dlg-titulo">
+  <h2 class="titulo" id="ca-dlg-titulo" style="font-size:20px"></h2>
+  <blockquote class="ca-resp oculto" id="ca-dlg-resp"></blockquote>
+  <p class="bajada" id="ca-dlg-texto" style="font-size:14.5px"></p>
+  <div id="ca-dlg-opciones"></div>
+  <label class="mini" for="ca-dlg-motivo" style="margin-top:12px">Motivo (opcional)</label>
+  <textarea id="ca-dlg-motivo" class="corto" placeholder="Por qué el equipo la ubica aquí…"></textarea>
+  <p id="ca-dlg-error" class="oculto" style="color:var(--peligro);font-size:14.5px" role="alert"></p>
+  <div style="display:flex;gap:10px;margin-top:18px;flex-wrap:wrap">
+    <button class="btn chico texto oculto" id="ca-dlg-volver">Volver a la propuesta</button>
+    <button class="btn chico oculto" id="ca-dlg-ia">Pedir otra vez a la IA</button>
+    <span class="crece"></span>
+    <button class="btn chico" id="ca-dlg-no">Cancelar</button>
+    <button class="btn chico pri" id="ca-dlg-si">Guardar</button>
+  </div>
+</dialog>
 
 <dialog id="dlg-detalle">
   <div id="detalle" class="detalle"></div>
@@ -167,8 +239,9 @@
 
 <div class="aviso-flotante" id="aviso"></div>
 
-<script src="/static/js/dibujo.js?v=20261125a"></script>
-<script src="/static/js/panel.js?v=20261125a"></script>
-<script src="/static/js/clasificacion.js?v=20261125a"></script>
+<script src="/static/js/dibujo.js?v=20261201d"></script>
+<script src="/static/js/panel.js?v=20261201d"></script>
+<script src="/static/js/caracterizacion.js?v=20261201d"></script>
+<script src="/static/js/clasificacion.js?v=20261201d"></script>
 </body>
 </html>

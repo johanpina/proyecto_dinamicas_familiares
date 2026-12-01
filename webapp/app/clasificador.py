@@ -46,6 +46,10 @@ class ErrorIA(Exception):
     """Falla al clasificar, con un mensaje que se puede mostrar en el panel."""
 
 
+class ErrorRed(ErrorIA):
+    """No hubo respuesta: vale la pena reintentar."""
+
+
 # ------------------------------ respuestas del módulo ------------------------------
 
 def respuestas_modulo(d: dict, datos: dict) -> list[dict]:
@@ -145,10 +149,9 @@ def _esquema(d: dict) -> dict:
     }
 
 
-def clasificar(d: dict, datos: dict) -> dict:
-    """Pide la clasificación a la IA. Devuelve categoría, justificación, evidencias y confianza."""
-    if not activa(d):
-        raise ErrorIA("Esta dimensión todavía no tiene reglas de clasificación")
+def consultar(sistema: str, usuario: str, nombre: str, esquema: dict,
+              espera: int = ESPERA_S) -> tuple[dict, str]:
+    """Una consulta a la API con esquema JSON estricto. Devuelve (salida, modelo usado)."""
     clave = os.getenv("OPENAI_API_KEY", "").strip()
     if not clave:
         raise ErrorIA("Falta configurar OPENAI_API_KEY en el servidor")
@@ -156,12 +159,12 @@ def clasificar(d: dict, datos: dict) -> dict:
     cuerpo = {
         "model": modelo(),
         "messages": [
-            {"role": "system", "content": _instrucciones(d)},
-            {"role": "user", "content": _entrevista(d, datos)},
+            {"role": "system", "content": sistema},
+            {"role": "user", "content": usuario},
         ],
         "response_format": {
             "type": "json_schema",
-            "json_schema": {"name": "clasificacion", "strict": True, "schema": _esquema(d)},
+            "json_schema": {"name": nombre, "strict": True, "schema": esquema},
         },
     }
     peticion = urllib.request.Request(
@@ -169,7 +172,7 @@ def clasificar(d: dict, datos: dict) -> dict:
         headers={"Authorization": f"Bearer {clave}", "Content-Type": "application/json"},
     )
     try:
-        with urllib.request.urlopen(peticion, timeout=ESPERA_S) as r:
+        with urllib.request.urlopen(peticion, timeout=espera) as r:
             respuesta = json.loads(r.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
         try:
@@ -189,7 +192,7 @@ def clasificar(d: dict, datos: dict) -> dict:
         if "CERTIFICATE_VERIFY_FAILED" in str(motivo):
             raise ErrorIA("No se pudo verificar el certificado de OpenAI: a este Python le faltan "
                           "certificados (en Mac, defina SSL_CERT_FILE=/etc/ssl/cert.pem)") from e
-        raise ErrorIA(f"No se pudo conectar con OpenAI ({motivo}); intente de nuevo") from e
+        raise ErrorRed(f"No se pudo conectar con OpenAI ({motivo}); intente de nuevo") from e
 
     try:
         mensaje = respuesta["choices"][0]["message"]
@@ -198,7 +201,14 @@ def clasificar(d: dict, datos: dict) -> dict:
         salida = json.loads(mensaje["content"])
     except (KeyError, IndexError, TypeError, json.JSONDecodeError) as e:
         raise ErrorIA("La respuesta de la IA llegó incompleta; intente de nuevo") from e
+    return salida, respuesta.get("model") or modelo()
 
+
+def clasificar(d: dict, datos: dict) -> dict:
+    """Pide la clasificación a la IA. Devuelve categoría, justificación, evidencias y confianza."""
+    if not activa(d):
+        raise ErrorIA("Esta dimensión todavía no tiene reglas de clasificación")
+    salida, usado = consultar(_instrucciones(d), _entrevista(d, datos), "clasificacion", _esquema(d))
     if salida.get("categoria") not in claves_categoria(d):
         raise ErrorIA("La IA devolvió una categoría que no existe")
     return {
@@ -206,5 +216,5 @@ def clasificar(d: dict, datos: dict) -> dict:
         "justificacion": str(salida.get("justificacion", "")).strip(),
         "evidencias": salida.get("evidencias") or {},
         "confianza": salida.get("confianza", "media"),
-        "modelo": respuesta.get("model") or modelo(),
+        "modelo": usado,
     }

@@ -105,6 +105,11 @@ body.con-nav{padding-bottom:110px}
 .punto{width:8px;height:8px;border-radius:50%;background:var(--suave);flex:0 0 auto}
 .punto.ok{background:var(--casa)} .punto.espera{background:var(--fuera)} .punto.error{background:var(--peligro)}
 
+.estado-final{border-left:4px solid var(--borde-2);padding:10px 14px;border-radius:8px;font-size:15px;
+  line-height:1.45;background:var(--bg);color:var(--texto)}
+.estado-final.ok{border-color:var(--casa)} .estado-final.espera{border-color:var(--fuera)}
+.estado-final.error{border-color:var(--peligro);color:var(--peligro)}
+
 /* ------------------------------- El dibujo ------------------------------- */
 .paleta{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:12px 0}
 .pieza{display:flex;flex-direction:column;align-items:center;gap:1px;padding:7px 4px 6px;
@@ -293,3 +298,47 @@ dialog::backdrop{background:rgba(20,17,14,.5)}
   body{background:#fff;padding:0}
   .tarjeta{box-shadow:none;border-color:#ccc;margin:10px 0}
 }
+
+/* ------------------------- Panel: caracterización ------------------------- */
+.pestanas{flex-wrap:wrap}
+.ca-globo{background:#b45309;color:#fff;border-radius:99px;font-size:12px;padding:1px 8px;margin-left:4px}
+.ca-alerta{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:16px;padding:12px 16px;border-radius:12px;
+  background:var(--fuera-claro);border:2px solid var(--fuera);font-weight:600}
+.ca-alerta>b{font-size:28px;line-height:1;color:var(--aviso)}
+.ca-check{display:inline-flex;gap:7px;align-items:center;font-size:14.5px;cursor:pointer}
+.ca-check input{width:auto;flex:none}
+.ca-caja-frase{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin:16px 0;padding:14px 16px;
+  border-left:4px solid var(--casa);background:var(--superficie-2);border-radius:0 10px 10px 0}
+.ca-caja-frase p{margin:0;flex:1 1 300px;font-size:17px}
+.ca-barra{display:grid;grid-template-columns:minmax(110px,210px) minmax(0,1fr) 84px;gap:12px;align-items:center;width:100%;
+  border:0;background:none;text-align:left;padding:6px 8px;border-radius:8px;cursor:pointer;font-size:15px}
+.ca-barra:hover{background:var(--superficie-2)} .ca-barra[aria-pressed="true"]{background:var(--casa-claro);font-weight:600}
+.ca-pista{background:var(--superficie-2);border-radius:4px;height:16px}
+.ca-pista i{display:block;height:16px;border-radius:4px;background:var(--cat-1)}
+.ca-barra.ca-marca i{background:var(--cat-3)} .ca-barra.revisar i{background:var(--fuera)} .ca-barra.neutro i{background:var(--cat-neutro)}
+.ca-num{white-space:nowrap}
+.ca-num small,.ca-tipo small,.ca-op small,.ca-chips small{color:var(--suave);font-size:13px}
+#ca-definiciones{font-size:14.5px;margin:8px 0;padding-left:20px}
+.ca-sub{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:22px 0 10px}
+.ca-ficha{border:1px solid var(--borde);border-radius:12px;padding:12px 14px;margin-top:10px;background:var(--superficie)}
+.ca-ficha.urge{border:2px solid var(--fuera)}
+.ca-urge{background:var(--fuera-claro);margin:-12px -14px 12px;padding:9px 14px;border-radius:9px 9px 0 0;font-size:14.5px}
+.ca-cab{display:flex;gap:10px;flex-wrap:wrap;align-items:baseline;font-size:14.5px} .ca-cab span{color:var(--suave)}
+.ca-chips{margin:8px 0;display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.ca-chips span{background:var(--superficie-2);border:1px solid var(--borde);border-radius:99px;padding:1px 10px;font-size:13.5px}
+.ca-pie{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.ca-tipo{flex:1 1 260px;font-size:15px} .ca-tipo small{display:block}
+.ca-tipo em{font-style:normal;font-size:13px;border:1px solid var(--cat-3);border-radius:99px;padding:1px 8px;margin-left:6px}
+.ca-op{display:flex;gap:11px;align-items:flex-start;padding:8px 10px;border:1px solid var(--borde);border-radius:10px;margin-top:7px;cursor:pointer}
+.ca-op input{width:auto;flex:none;margin-top:5px} .ca-op small{display:block;line-height:1.35} .ca-op:has(input:checked){border-color:var(--casa);background:var(--casa-claro)}
+.ca-op.ca-marca{border-style:dashed;margin-top:14px}
+#ca-dlg{max-height:92dvh;overflow:auto}
+@media (max-width:620px){.ca-barra{grid-template-columns:minmax(0,1fr) 76px} .ca-pista{grid-row:2;grid-column:1/-1}}
+.ca-alerta.ca-ia{background:var(--casa-claro);border-color:var(--casa)}
+.ca-resp{margin:8px 0;padding:8px 12px;border-left:3px solid var(--borde-2);background:var(--superficie-2);
+  border-radius:0 8px 8px 0;font-size:15px;white-space:pre-wrap;overflow-wrap:anywhere}
+.ca-resp mark{background:var(--fuera-claro);color:inherit;border-bottom:2px solid var(--fuera)}
+.ca-grupo{font-size:13.5px;color:var(--suave);margin:14px 8px 4px}
+.ca-barra.ca-accion{font-size:13.5px;padding-top:2px;padding-bottom:2px} .ca-barra.ca-accion .ca-nom{padding-left:16px;color:var(--suave)}
+.ca-barra.ca-accion i{height:9px;opacity:.6} .ca-barra.ca-accion .ca-pista{height:9px}
+.ca-op.ca-accion{margin-left:28px;padding:4px 10px;font-size:14.5px;border-style:dotted}

@@ -29,12 +29,13 @@ from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Qu
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .db import Base, engine, obtener_sesion
-from . import clasificador
+from . import caracterizacion, caracterizador, clasificador
 from .dimensiones import DIMENSIONES, POR_CLAVE, activa, claves_categoria
-from .models import Clasificacion, Entrevista, Rechazo, Usuario
+from .models import Caracterizacion, CaracterizacionIA, Clasificacion, Entrevista, Rechazo, Usuario
 from .municipios import normalizar as normalizar_municipio
 from .seguridad import cifrar_clave, crear_token, leer_token, verificar_clave
 
@@ -191,12 +192,19 @@ LIMITE_POR_IP = int(os.getenv("LIMITE_POR_IP", "120"))   # envíos por hora y po
 _visitas: dict[str, list[float]] = {}
 
 
-def _limitar(peticion: Request) -> None:
+# La app guarda sola en cada pausa al escribir: una entrevista larga pasa fácil de
+# 120 guardados, y en un taller todos salen por la misma IP. Por eso los guardados
+# de una entrevista que ya existe se cuentan por entrevista y con un tope amplio.
+LIMITE_POR_ENTREVISTA = int(os.getenv("LIMITE_POR_ENTREVISTA", "3000"))   # guardados por hora
+
+
+def _limitar(peticion: Request, entrevista: str | None = None) -> None:
     ip = (peticion.headers.get("x-forwarded-for", "").split(",")[0].strip()
           or (peticion.client.host if peticion.client else "?"))
+    ip, tope = (f"entrevista:{entrevista}", LIMITE_POR_ENTREVISTA) if entrevista else (ip, LIMITE_POR_IP)
     ahora_s = time.time()
     marcas = [t for t in _visitas.get(ip, []) if ahora_s - t < 3600]
-    if len(marcas) >= LIMITE_POR_IP:
+    if len(marcas) >= tope:
         raise HTTPException(429, "Demasiados envíos desde este dispositivo. Intente más tarde.")
     marcas.append(ahora_s)
     _visitas[ip] = marcas
@@ -211,6 +219,7 @@ def guardar_entrevista(
     datos: dict,
     peticion: Request,
     tareas: BackgroundTasks,
+    verificar: bool = False,
     s: Session = Depends(obtener_sesion),
 ):
     """Crea o actualiza una entrevista. Ruta ABIERTA: no exige cuenta.
@@ -220,11 +229,13 @@ def guardar_entrevista(
     por el equipo, deja de aceptar cambios.
 
     Cuando la entrevista pasa a «enviada» se clasifica sola con IA, después de
-    guardarla: el celular no espera a la IA y si esta falla no se pierde nada."""
-    _verificar_codigo(peticion)
-    _limitar(peticion)
+    guardarla: el celular no espera a la IA y si esta falla no se pierde nada.
 
+    Con `verificar` devuelve lo que quedó en la base, leído de nuevo después de
+    guardar, para que el celular lo compare con lo que tiene."""
+    _verificar_codigo(peticion)
     e = s.get(Entrevista, ident)
+    _limitar(peticion, ident if e else None)
     estado_antes = e.estado if e else None
     nueva = e is None
     if nueva:
@@ -232,6 +243,11 @@ def guardar_entrevista(
         s.add(e)
     elif e.estado == "revisada":
         raise HTTPException(409, "Esta entrevista ya fue revisada por el equipo de investigación")
+
+    # Con mala señal un envío viejo puede llegar después de uno nuevo: no debe pisarlo
+    previa = (e.datos or {}).get("version") or 0
+    if not nueva and isinstance(datos.get("version"), int) and datos["version"] < previa:
+        return _respuesta_guardado(e, verificar)
 
     ficha = datos.get("datos") or {}
     consent = datos.get("consentimiento") or {}
@@ -241,16 +257,16 @@ def guardar_entrevista(
     if nueva or not e.codigo:
         e.codigo = _codigo_libre(s, datos.get("codigo") or ident, ident)
     datos["codigo"] = e.codigo
-    e.departamento = ficha.get("departamento", "")
+    e.departamento = _corto(ficha.get("departamento"), 80)
     municipio = normalizar_municipio(ficha.get("municipio", ""))
     ficha["municipio"] = municipio           # queda normalizado también en el JSON
     datos["datos"] = ficha
-    e.municipio = municipio
-    e.lugar = ficha.get("lugar", "")
-    e.zona = ficha.get("zona", "")
-    e.fecha = ficha.get("fecha", "")
-    e.identidad = ficha.get("identidad", "")
-    e.edad = str(ficha.get("edad", ""))
+    e.municipio = _corto(municipio, 80)
+    e.lugar = _corto(ficha.get("lugar"), 120)
+    e.zona = _corto(ficha.get("zona"), 30)
+    e.fecha = _corto(ficha.get("fecha"), 12)
+    e.identidad = _corto(ficha.get("identidad"), 40)
+    e.edad = _corto(ficha.get("edad"), 8)
     e.consentimiento = bool(consent.get("acepta"))
     e.grabacion = bool(consent.get("grabacion"))
     e.datos = datos
@@ -261,8 +277,22 @@ def guardar_entrevista(
     # Solo al pasar a «enviada», no en cada guardado automático: una consulta por envío
     if e.estado == "enviada" and estado_antes != "enviada" and clasificador.disponible():
         tareas.add_task(clasificar_automaticamente, e.id)
-    return {"ok": True, "id": e.id, "codigo": e.codigo, "estado": e.estado,
-            "actualizada": e.actualizada.isoformat()}
+    return _respuesta_guardado(e, verificar)
+
+
+def _corto(valor, largo: int) -> str:
+    """Recorta para las columnas de la ficha: PostgreSQL rechaza TODO el guardado si
+    un texto se pasa del largo. En el JSON queda siempre el texto completo."""
+    return str("" if valor is None else valor)[:largo]
+
+
+def _respuesta_guardado(e: Entrevista, verificar: bool) -> dict:
+    r = {"ok": True, "id": e.id, "codigo": e.codigo, "estado": e.estado,
+         "actualizada": e.actualizada.isoformat()}
+    if verificar:
+        d = e.datos or {}      # tras el commit, SQLAlchemy lo vuelve a leer de la base
+        r["guardado"] = {k: d.get(k) for k in ("version", "datos", "dibujo", "respuestas", "consentimiento")}
+    return r
 
 
 @app.get("/api/entrevistas")
@@ -380,6 +410,9 @@ def borrar(ident: str, u: Usuario = Depends(solo_coordinador), s: Session = Depe
     if e:
         for c in s.scalars(select(Clasificacion).where(Clasificacion.entrevista_id == ident)).all():
             s.delete(c)
+        for tabla in (Caracterizacion, CaracterizacionIA):
+            for c in s.scalars(select(tabla).where(tabla.entrevista_id == ident)).all():
+                s.delete(c)
         s.delete(e)
         s.commit()
     return {"ok": True}
@@ -475,7 +508,7 @@ def _fila_clasificacion(d: dict, e: Entrevista, c: Clasificacion | None) -> dict
     }
 
 
-def _anotar(c: Clasificacion, **cambio) -> None:
+def _anotar(c: Clasificacion | Caracterizacion, **cambio) -> None:
     # JSON en SQLAlchemy no detecta cambios dentro de la lista: se reemplaza entera
     c.historial = [*(c.historial or []), {"fecha": datetime.now(timezone.utc).isoformat(), **cambio}]
 
@@ -609,7 +642,15 @@ def clasificar_automaticamente(ident: str) -> None:
                 _aplicar_ia(s, d, e, c, "Clasificación automática")
             except Exception as err:          # nunca debe tumbar el guardado
                 s.rollback()
-                print(f"[clasificación] {e.codigo} · {d['clave']}: no se pudo clasificar — {err}")
+                print(f"[clasificación] {ident} · {d['clave']}: no se pudo clasificar — {err}")
+        try:
+            e = s.get(Entrevista, ident)
+            errores = _caracterizar(s, e) if e and e.consentimiento else []
+            if errores:
+                print(f"[caracterización] {ident}: {'; '.join(errores)}")
+        except Exception as err:              # queda «por clasificar» en el panel
+            s.rollback()
+            print(f"[caracterización] {ident}: no se pudo clasificar — {err}")
 
 
 @app.post("/api/clasificaciones/{dimension}/{ident}/asignar")
@@ -637,6 +678,151 @@ def asignar_categoria(dimension: str, ident: str, cuerpo: dict,
     c.motivo = motivo if categoria else ""
     s.commit()
     return _fila_clasificacion(d, e, c)
+
+
+# ------------------------------ caracterización ------------------------------
+
+def _caracterizacion_json(p: dict, e: Entrevista, c: Caracterizacion | None,
+                          ia: CaracterizacionIA | None = None) -> dict:
+    prop = caracterizacion.proponer(p, e.datos or {}, ia)
+    equipo = bool(c and c.valores)
+    valores = list(c.valores) if equipo else prop["valores"]
+    marcas = list(c.marcas or []) if equipo else prop["marcas"]
+    return {
+        "valores": valores, "marcas": marcas, "propuesta": prop["valores"], "propuesta_marcas": prop["marcas"],
+        "razon": prop["razon"], "alerta": prop["alerta"], "equipo": equipo,
+        "pendiente": prop.get("pendiente", False), "confianza": prop.get("confianza", ""),
+        "evidencias": prop.get("evidencias", []),
+        "cambiada": equipo and not prop.get("pendiente") and (valores != prop["valores"] or marcas != prop["marcas"]),
+        # El dibujo o la respuesta cambió después de la decisión: hay que volver a mirarla
+        "desactualizada": equipo and c.huella != caracterizacion.huella(p, e.datos or {}),
+        "revisada_por": c.revisada_por if equipo else "", "motivo": c.motivo if equipo else "",
+        "revisada_en": c.revisada_en.isoformat() if equipo and c.revisada_en else None,
+    }
+
+
+def _decisiones(s: Session) -> dict[tuple[str, str], Caracterizacion]:
+    return {(c.entrevista_id, c.pregunta): c for c in s.scalars(select(Caracterizacion)).all()}
+
+
+def _propuestas_ia(s: Session, ident: str | None = None) -> dict[tuple[str, str], CaracterizacionIA]:
+    q = select(CaracterizacionIA)
+    if ident:
+        q = q.where(CaracterizacionIA.entrevista_id == ident)
+    return {(c.entrevista_id, c.pregunta): c for c in s.scalars(q).all()}
+
+
+def _caracterizar(s: Session, e: Entrevista, claves: list[str] | None = None, forzar: bool = False) -> list[str]:
+    """Clasifica con IA las preguntas de texto que falten (o las pedidas, con `forzar`).
+    Nunca toca la decisión del equipo. Devuelve los errores."""
+    ident, datos = e.id, e.datos or {}
+    tiene = _propuestas_ia(s, ident)
+    faltan = [p for p in caracterizador.PREGUNTAS_TEXTO
+              if (not claves or p["clave"] in claves) and caracterizador.respuesta(p, datos)
+              and (forzar or not caracterizador.vigente(p, datos, tiene.get((ident, p["clave"]))))]
+    s.rollback()                        # no dejar la base ocupada mientras responde la IA
+    resultados, errores = caracterizador.clasificar(faltan, datos)
+    tiene = _propuestas_ia(s, ident)
+    for p in faltan:
+        r = resultados.get(p["clave"])
+        if not r:
+            continue
+        c = tiene.get((ident, p["clave"]))
+        if c is None:
+            c = CaracterizacionIA(entrevista_id=ident, pregunta=p["clave"])
+            s.add(c)
+        for k, v in r.items():
+            setattr(c, k, v)
+        c.version_reglas, c.huella = p["version"], caracterizador.huella(p, datos)
+        c.clasificada_en = datetime.now(timezone.utc)
+    try:
+        s.commit()
+    except IntegrityError:              # se clasificó al mismo tiempo desde otro lado, o se borró
+        s.rollback()
+    return errores
+
+
+@app.post("/api/caracterizacion-ia/{ident}")
+def caracterizar_con_ia(ident: str, cuerpo: dict | None = None,
+                        u: Usuario = Depends(usuario_actual), s: Session = Depends(obtener_sesion)):
+    """Clasifica con IA una entrevista: todo lo pendiente, o solo `preguntas`."""
+    e = s.get(Entrevista, ident)
+    if not e or not e.consentimiento:
+        raise HTTPException(404, "No existe esa entrevista")
+    if not clasificador.disponible():
+        raise HTTPException(400, "Falta configurar OPENAI_API_KEY en el servidor")
+    cuerpo = cuerpo or {}
+    claves = cuerpo.get("preguntas") or None
+    if claves is not None and (not isinstance(claves, list) or any(not isinstance(k, str) for k in claves)):
+        raise HTTPException(400, "Datos no válidos")
+    errores = _caracterizar(s, e, claves, bool(cuerpo.get("forzar")) and bool(claves))
+    e = s.get(Entrevista, ident)
+    if not e:
+        raise HTTPException(404, "No existe esa entrevista")
+    dec, ia = _decisiones(s), _propuestas_ia(s, ident)
+    return {"errores": errores, "resultados": {
+        p["clave"]: _caracterizacion_json(p, e, dec.get((ident, p["clave"])), ia.get((ident, p["clave"])))
+        for p in caracterizador.PREGUNTAS_TEXTO}}
+
+
+@app.get("/api/caracterizacion")
+def listar_caracterizacion(u: Usuario = Depends(usuario_actual), s: Session = Depends(obtener_sesion)):
+    """Las preguntas con sus categorías y cada entrevista con su resultado. Va sin
+    nombres: solo parentescos, que es lo que se necesita para clasificar."""
+    dec, ia = _decisiones(s), _propuestas_ia(s)
+    entrevistas = [e for e in s.scalars(select(Entrevista).order_by(Entrevista.codigo)).all() if e.consentimiento]
+    return {
+        "preguntas": [{k: v for k, v in p.items() if k not in ("proponer", "reglas", "lote")}
+                      for p in caracterizacion.PREGUNTAS],
+        "ia": {"disponible": clasificador.disponible(), "modelo": clasificador.modelo()},
+        "entrevistas": [{
+            "id": e.id, "codigo": e.codigo, "municipio": e.municipio, "zona": e.zona,
+            "identidad": e.identidad, "estado": e.estado,
+            "detalle": caracterizacion.detalle(e.datos or {}),
+            "respuestas": {p["clave"]: caracterizador.respuesta(p, e.datos or {})
+                           for p in caracterizador.PREGUNTAS_TEXTO},
+            "resultados": {p["clave"]: _caracterizacion_json(p, e, dec.get((e.id, p["clave"])), ia.get((e.id, p["clave"])))
+                           for p in caracterizacion.PREGUNTAS},
+        } for e in entrevistas],
+    }
+
+
+@app.post("/api/caracterizacion/{pregunta}/{ident}")
+def decidir_caracterizacion(pregunta: str, ident: str, cuerpo: dict,
+                            u: Usuario = Depends(usuario_actual), s: Session = Depends(obtener_sesion)):
+    """El equipo confirma o cambia la clasificación. Con `valores` nulo se quita su
+    decisión y vuelve a valer la propuesta."""
+    p = caracterizacion.POR_CLAVE.get(pregunta)
+    if not p:
+        raise HTTPException(404, "No existe esa pregunta")
+    e = s.get(Entrevista, ident)
+    if not e or not e.consentimiento:
+        raise HTTPException(404, "No existe esa entrevista")
+    c = s.scalar(select(Caracterizacion).where(
+        Caracterizacion.entrevista_id == ident, Caracterizacion.pregunta == pregunta))
+    ia = _propuestas_ia(s, ident).get((ident, pregunta))
+    valores, marcas = [], []
+    if cuerpo.get("valores") is not None:
+        try:
+            valores, marcas = caracterizacion.validar(p, cuerpo["valores"], cuerpo.get("marcas") or [])
+        except ValueError as err:
+            raise HTTPException(400, str(err)) from err
+    elif c is None:
+        return _caracterizacion_json(p, e, None, ia)
+
+    antes = _caracterizacion_json(p, e, c, ia)
+    if c is None:
+        c = Caracterizacion(entrevista_id=ident, pregunta=pregunta)
+        s.add(c)
+    motivo = str(cuerpo.get("motivo") or "").strip()[:1000] if valores else ""
+    c.valores, c.marcas, c.motivo = valores, marcas, motivo
+    c.huella = caracterizacion.huella(p, e.datos or {}) if valores else ""
+    c.revisada_por = u.nombre if valores else ""
+    c.revisada_en = datetime.now(timezone.utc) if valores else None
+    _anotar(c, usuario=u.nombre, de=antes["valores"], marcas_de=antes["marcas"],
+            a=valores or antes["propuesta"], marcas_a=marcas if valores else antes["propuesta_marcas"], motivo=motivo)
+    s.commit()
+    return _caracterizacion_json(p, e, c, ia)
 
 
 # -------------------------------- exportación --------------------------------
@@ -735,6 +921,40 @@ def exportar_clasificaciones(u: Usuario = Depends(usuario_actual), s: Session = 
         ])
     r = _csv(filas)
     r.headers["Content-Disposition"] = 'attachment; filename="clasificaciones.csv"'
+    return r
+
+
+@app.get("/api/exportar/caracterizacion.csv")
+def exportar_caracterizacion(u: Usuario = Depends(usuario_actual), s: Session = Depends(obtener_sesion)):
+    """Una fila por entrevista y pregunta, con la propuesta y lo que decidió el equipo."""
+    filas: list[list] = [[
+        "codigo", "municipio", "zona", "participante", "estado_entrevista", "pregunta", "categoria", "marcas",
+        "propuesta", "clasificada_por", "revisada_por", "motivo", "razon", "alerta", "desactualizada", "entrevista_id",
+        "respuesta", "confianza_ia", "evidencias_ia",
+    ]]
+    dec, ia = _decisiones(s), _propuestas_ia(s)
+    for p in caracterizacion.PREGUNTAS:
+        nombres = {c["clave"]: c["nombre"] for c in p["categorias"]} | {
+            caracterizacion.SIN_DIBUJO: "Sin dibujo", caracterizacion.SIN_RESPUESTA: "Sin respuesta"}
+        marcas = {m["clave"]: m["nombre"] for m in p.get("marcas", [])}
+        for e in _entrevistas_visibles(u, s):
+            if not e.consentimiento:
+                continue
+            j = _caracterizacion_json(p, e, dec.get((e.id, p["clave"])), ia.get((e.id, p["clave"])))
+            vacio = "Por clasificar" if j["pendiente"] else "Por revisar"
+
+            def texto(valores):
+                return " + ".join(nombres.get(v, v) for v in valores) or vacio
+            filas.append([
+                e.codigo, e.municipio, e.zona, e.identidad, e.estado, p["nombre"], texto(j["valores"]),
+                " + ".join(marcas.get(m, m) for m in j["marcas"]), texto(j["propuesta"]),
+                "equipo" if j["equipo"] else "ia" if p.get("ia") else "reglas", j["revisada_por"], j["motivo"].replace("\n", " "),
+                j["razon"], j["alerta"], "sí" if j["desactualizada"] else "no", e.id,
+                caracterizador.respuesta(p, e.datos or {}).replace("\n", " ⏎ ") if p.get("ia") else "",
+                j["confianza"], " | ".join(j["evidencias"]),
+            ])
+    r = _csv(filas)
+    r.headers["Content-Disposition"] = 'attachment; filename="caracterizacion.csv"'
     return r
 
 

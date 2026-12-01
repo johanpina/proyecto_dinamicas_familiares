@@ -120,6 +120,7 @@ function ajustar(t){
 /* ------------------------------- Almacenamiento ------------------------------- */
 
 const LS_ENTREVISTAS = "uc_entrevistas", LS_ACTUAL = "uc_actual", LS_PENDIENTES = "uc_pendientes";
+const LS_CONFIRMADAS = "uc_confirmadas";
 const LS_CODIGO = "uc_codigo_acceso";
 
 const leerJSON = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch(e){ return d; } };
@@ -132,23 +133,30 @@ let codigoAcceso = (new URLSearchParams(location.search).get("c") || "").trim()
 
 /* ---------------------------------- Servidor ---------------------------------- */
 
+const ESPERA_MS = 40000;     // con mala señal una petición puede quedarse colgada
+
 async function api(ruta, opciones = {}){
-  const r = await fetch("/api" + ruta, {
-    ...opciones,
-    headers: {
-      "Content-Type": "application/json",
-      ...(codigoAcceso ? {"X-Codigo-Acceso": codigoAcceso} : {}),
-      ...(opciones.headers || {})
+  const corte = new AbortController();
+  const reloj = setTimeout(() => corte.abort(), ESPERA_MS);
+  try {
+    const r = await fetch("/api" + ruta, {
+      ...opciones,
+      signal: corte.signal,
+      headers: {
+        "Content-Type": "application/json",
+        ...(codigoAcceso ? {"X-Codigo-Acceso": codigoAcceso} : {}),
+        ...(opciones.headers || {})
+      }
+    });
+    if(!r.ok){
+      let msg = "No se pudo conectar";
+      try { const d = (await r.json()).detail; if(typeof d === "string") msg = d; } catch(e){}
+      const err = new Error(msg);
+      err.estado = r.status;
+      throw err;
     }
-  });
-  if(!r.ok){
-    let msg = "No se pudo conectar";
-    try { msg = (await r.json()).detail || msg; } catch(e){}
-    const err = new Error(msg);
-    err.estado = r.status;
-    throw err;
-  }
-  return r.status === 204 ? null : r.json();
+    return r.status === 204 ? null : await r.json();
+  } finally { clearTimeout(reloj); }
 }
 
 /* ------------------------------ Estado en memoria ------------------------------ */
@@ -232,7 +240,7 @@ function paquete(e){
   return {
     formato: "uc.familia.entrevista/4",
     proyecto: "Familia, diversidad y territorio: dinámicas familiares en el Eje Cafetero",
-    id: e.id, codigo: e.codigo, creada: e.creada, actualizada: e.actualizada,
+    id: e.id, codigo: e.codigo, creada: e.creada, actualizada: e.actualizada, version: e.version || 0,
     terminada: !!e.terminada,
     consentimiento: e.consentimiento,
     datos: e.datos,
@@ -252,17 +260,23 @@ function paquete(e){
 }
 
 let tGuardar = null;
+
+/* Deja la entrevista en el teléfono y en la cola de envío. `version` sube en cada
+   guardado: con ella el servidor descarta un envío viejo que llegue tarde. */
+function guardarEnTelefono(){
+  clearTimeout(tGuardar);
+  const t = leerJSON(LS_ENTREVISTAS, {});
+  S.actualizada = new Date().toISOString();
+  S.version = Math.max(S.version || 0, t[S.id]?.version || 0) + 1;
+  t[S.id] = S;
+  guardarJSON(LS_ENTREVISTAS, t);
+  localStorage.setItem(LS_ACTUAL, S.id);
+  encolar(S.id);
+}
+
 function guardar(ya){
   clearTimeout(tGuardar);
-  const hacer = () => {
-    S.actualizada = new Date().toISOString();
-    const t = leerJSON(LS_ENTREVISTAS, {});
-    t[S.id] = S;
-    guardarJSON(LS_ENTREVISTAS, t);
-    localStorage.setItem(LS_ACTUAL, S.id);
-    encolar(S.id);
-    sincronizar();
-  };
+  const hacer = () => { guardarEnTelefono(); sincronizar(); };
   ya ? hacer() : (tGuardar = setTimeout(hacer, 600));
 }
 
@@ -282,52 +296,123 @@ function encolar(id){
   pintarSincro();
 }
 
-let sincronizando = false;
+function desencolar(id){
+  guardarJSON(LS_PENDIENTES, leerJSON(LS_PENDIENTES, []).filter(x => x !== id));
+}
+
+/* ---- Comprobación: lo que quedó en la base contra lo que hay en el teléfono ---- */
+
+/* Qué contenido se comprobó de cada entrevista: {id: {guardada, enviada, hora}}.
+   Se guarda una huella del contenido; si algo cambia, la huella deja de coincidir. */
+const confirmadas = () => leerJSON(LS_CONFIRMADAS, {});
+
+function huella(e){
+  const p = paquete(e);
+  const texto = JSON.stringify([p.datos, p.dibujo.personas, p.respuestas.map(r => [r.campo, r.respuesta])]);
+  let a = 0xdeadbeef, b = 0x41c6ce57;
+  for(let i = 0; i < texto.length; i++){
+    const c = texto.charCodeAt(i);
+    a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677);
+  }
+  return (a >>> 0).toString(36) + "-" + (b >>> 0).toString(36) + "-" + texto.length;
+}
+
+/* Compara campo por campo. Devuelve la lista de lo que no quedó igual. */
+function diferencias(enviado, guardado){
+  if(!guardado) return ["la entrevista completa"];
+  const faltan = [];
+  const tx = v => String(v ?? "");
+  const resp = Object.fromEntries((guardado.respuestas || []).map(r => [r.campo, tx(r.respuesta)]));
+  enviado.respuestas.forEach(r => { if(resp[r.campo] !== tx(r.respuesta)) faltan.push(`«${r.pregunta}»`); });
+  const ficha = guardado.datos || {};
+  Object.entries(enviado.datos).forEach(([k, v]) => {
+    // El servidor corrige la escritura del municipio: basta con que no se haya perdido
+    const igual = k === "municipio" ? !!tx(v).trim() === !!tx(ficha[k]).trim() : tx(ficha[k]) === tx(v);
+    if(!igual) faltan.push(`datos de la entrevista (${k})`);
+  });
+  const figura = q => JSON.stringify([q.id, q.nombre, q.parentesco, q.figura, q.especie, q.ubicacion, q.x, q.y]);
+  const dibujo = l => (l || []).map(figura).join("|");
+  if(dibujo(enviado.dibujo.personas) !== dibujo(guardado.dibujo?.personas)) faltan.push("el dibujo de la familia");
+  if(enviado.consentimiento.acepta !== !!guardado.consentimiento?.acepta) faltan.push("el consentimiento");
+  return faltan;
+}
+
+/* Los envíos van de a uno: así nunca se cruzan dos versiones de una entrevista */
+let turno = Promise.resolve();
+function enTurno(fn){
+  const r = turno.then(fn);
+  turno = r.catch(() => {});
+  return r;
+}
+
+/* Sube una entrevista. Sale de la cola solo cuando el servidor confirma: si se va
+   la señal o se cierra la página a mitad del envío, sigue pendiente.
+   Con `verificar` (y siempre que ya se tocó Enviar) el servidor devuelve lo que
+   quedó en la base y se compara con lo que se envió. */
+function subir(id, verificar){
+  return enTurno(async () => {
+    const e = leerJSON(LS_ENTREVISTAS, {})[id];
+    if(!e){ desencolar(id); return {faltan:[]}; }
+    const env = paquete(e), revisa = verificar || !!e.terminada;
+    let r;
+    try {
+      r = await api(`/entrevistas/${id}${revisa ? "?verificar=1" : ""}`, {method:"PUT", body: JSON.stringify(env)});
+    } catch(err){
+      if(err.estado === 409) desencolar(id);   // ya la revisó el equipo; reintentar no sirve
+      throw err;
+    }
+    if(r?.codigo && r.codigo !== e.codigo) adoptarCodigo(id, r.codigo);
+
+    let faltan = [], enviada = false;
+    if(revisa){
+      faltan = diferencias(env, r?.guardado);
+      enviada = env.terminada && r?.estado === "enviada";
+      if(env.terminada && !enviada) faltan.push("la marca de enviada");
+      if(faltan.length) return {faltan, enviada:false};       // sigue en la cola
+      const c = confirmadas(), h = huella(e);
+      c[id] = {guardada:h, enviada: enviada ? h : null, hora: new Date().toISOString()};
+      guardarJSON(LS_CONFIRMADAS, c);
+    }
+    // Si mientras tanto se escribió algo más, hay una versión nueva por enviar
+    if(leerJSON(LS_ENTREVISTAS, {})[id]?.version === e.version) desencolar(id);
+    if(S.id === id) pintarEstado();
+    return {faltan, enviada};
+  });
+}
+
+let sincroEnCurso = null;
 let repetirSincro = false;
 
-async function sincronizar(){
+function sincronizar(){
   // Si ya hay un envío en curso, se marca para repetirlo al terminar: así no se
   // pierde lo que se escriba mientras se está enviando.
-  if(sincronizando){ repetirSincro = true; return; }
-  if(!navigator.onLine){ pintarSincro(); return; }
+  if(sincroEnCurso){ repetirSincro = true; return sincroEnCurso; }
+  if(!navigator.onLine || !leerJSON(LS_PENDIENTES, []).length){ pintarSincro(); return Promise.resolve(); }
 
-  if(!leerJSON(LS_PENDIENTES, []).length){ pintarSincro(); return; }
-  sincronizando = true; pintarSincro();
-
-  // Cada entrevista se saca de la cola ANTES de enviarla y se relee del teléfono
-  // en ese momento. Si mientras se envía la docente escribe algo, `encolar` la
-  // vuelve a poner en la cola y se envía en la siguiente vuelta.
-  let vueltas = 0;
-  while(vueltas++ < 25){
-    const cola = leerJSON(LS_PENDIENTES, []);
-    if(!cola.length) break;
-    const id = cola[0];
-    guardarJSON(LS_PENDIENTES, cola.slice(1));
-    const e = leerJSON(LS_ENTREVISTAS, {})[id];
-    if(!e) continue;
-    try {
-      const r = await api(`/entrevistas/${id}`, {method:"PUT", body: JSON.stringify(paquete(e))});
-      // El código lo fija el servidor (p. ej. si estaba repetido): se adopta el suyo
-      if(r?.codigo && r.codigo !== e.codigo) adoptarCodigo(id, r.codigo);
-    } catch(err){
-      // 409 = ya la revisó el equipo; reintentar no sirve de nada
-      if(err.estado !== 409) encolar(id);
-      break;
-    }
-  }
-
-  sincronizando = false;
+  sincroEnCurso = (async () => {
+    do {
+      repetirSincro = false;
+      for(const id of leerJSON(LS_PENDIENTES, [])){
+        try { await subir(id); }
+        catch(err){
+          // Sin señal o servidor saturado: se reintenta más tarde. Si el problema
+          // es de una sola entrevista, no frena a las demás.
+          if(!err.estado || err.estado === 429) return;
+        }
+      }
+    } while(repetirSincro && navigator.onLine);
+  })().finally(() => { sincroEnCurso = null; pintarSincro(); });
   pintarSincro();
-  if(repetirSincro){ repetirSincro = false; sincronizar(); }
+  return sincroEnCurso;
 }
 
 function pintarSincro(){
   const el = $("#sincro"); if(!el) return;
   const n = leerJSON(LS_PENDIENTES, []).length;
-  let clase = "ok", texto = "Enviado al servidor";
-  if(sincronizando){ clase = "espera"; texto = "Enviando…"; }
-  else if(!navigator.onLine){ clase = "espera"; texto = n ? `Sin señal · ${n} por enviar` : "Sin señal"; }
-  else if(n){ clase = "espera"; texto = `${n} por enviar`; }
+  let clase = "ok", texto = "Guardado en el servidor";
+  if(sincroEnCurso){ clase = "espera"; texto = "Guardando…"; }
+  else if(!navigator.onLine){ clase = "espera"; texto = n ? `Sin señal · ${n} por guardar` : "Sin señal"; }
+  else if(n){ clase = "espera"; texto = `${n} por guardar en el servidor`; }
   el.innerHTML = `<i class="punto ${clase}"></i><span>${texto}</span>`;
 }
 
@@ -526,10 +611,13 @@ function pintarPasos(){
   h += `<div class="paso oculto" data-paso="${TOTAL-1}"><div class="tarjeta">
     <div class="gorro">Listo</div>
     <h2 class="titulo">Gracias por compartir su historia</h2>
-    <p class="bajada">La entrevista quedó guardada con el código <b id="cod-final"></b>.</p>
+    <p class="bajada">Código de la entrevista: <b id="cod-final"></b>. Primero guarde las respuestas;
+      cuando se compruebe que todas quedaron guardadas, podrá enviarla.</p>
     <div class="nota" id="resumen-final"></div>
     <div style="display:flex;flex-direction:column;gap:10px;margin-top:18px">
-      <button class="btn pri ancho" id="f-enviar">Enviar</button>
+      <button class="btn ancho" id="f-guardar">1. Guardar respuestas</button>
+      <button class="btn ancho" id="f-enviar" disabled>2. Enviar</button>
+      <div class="estado-final" id="estado-final" role="status" aria-live="polite"></div>
       <button class="btn ancho" id="f-nueva">＋ Empezar otra entrevista</button>
     </div>
   </div></div>`;
@@ -562,6 +650,78 @@ function pintarFinal(){
      ${P.filter(p=>p.zona==="fuera").length} persona(s) cercanas` +
     (M.length ? ` · ${M.length} mascota(s)` : "") +
     ` · ${hechas} de ${total} preguntas respondidas.`;
+  fallo = null;
+  pintarEstado();
+}
+
+/* ------------------------- Guardar y enviar (última página) ------------------------- */
+
+let ocupado = null;      // "guardando" | "enviando"
+let fallo = null;        // {id, texto} del último intento
+
+/* Los botones salen siempre de lo comprobado con el servidor, no de lo que se tocó */
+function pintarEstado(){
+  const g = $("#f-guardar"), v = $("#f-enviar"), caja = $("#estado-final");
+  if(!g) return;
+  const c = confirmadas()[S.id] || {}, h = huella(S);
+  const enviada = c.enviada === h, guardada = enviada || c.guardada === h;
+
+  g.disabled = !!ocupado || guardada;
+  v.disabled = !!ocupado || !guardada || enviada;
+  g.classList.toggle("pri", !guardada);
+  v.classList.toggle("pri", guardada);
+  g.textContent = ocupado === "guardando" ? "Guardando…" : guardada ? "✓ Respuestas guardadas" : "1. Guardar respuestas";
+  v.textContent = ocupado === "enviando" ? "Enviando…" : enviada ? "✓ Entrevista enviada" : "2. Enviar";
+  $("#f-nueva").disabled = !!ocupado;
+
+  const n = Object.values(S.respuestas).filter(x => String(x).trim()).length;
+  const hora = c.hora ? new Date(c.hora).toLocaleTimeString("es-CO", {hour:"numeric", minute:"2-digit"}) : "";
+  let clase = "", texto = "Las respuestas aún no se han comprobado. Toque «Guardar respuestas».";
+  if(ocupado){ clase = "espera"; texto = ocupado === "guardando"
+    ? "Guardando y comprobando cada respuesta. No cierre esta página."
+    : "Enviando y comprobando que haya llegado. No cierre esta página."; }
+  else if(enviada){ clase = "ok"; texto = `Se comprobó que la entrevista llegó completa (${n} ${n === 1 ? "respuesta" : "respuestas"}, ${hora}). Ya puede cerrar.`; }
+  else if(fallo?.id === S.id){ clase = "error"; texto = fallo.texto; }
+  else if(guardada){ clase = "ok"; texto = `Se comprobó que todo quedó guardado: ${n} ${n === 1 ? "respuesta" : "respuestas"}, los datos y el dibujo (${hora}). Ahora toque «Enviar».`; }
+  caja.className = "estado-final " + clase;
+  caja.textContent = texto;
+}
+
+/* Toma lo que hay escrito en pantalla, por si algún teclado no avisó del cambio */
+function recogerCampos(){
+  $$("[data-r]").forEach(el => S.respuestas[el.dataset.r] = el.value);
+  $$("[data-d]").forEach(el => S.datos[el.dataset.d] = el.value);
+}
+
+async function guardarOEnviar(accion){
+  if(ocupado) return;
+  const id = S.id, enviando = accion === "enviando";
+  ocupado = accion; fallo = null; pintarEstado();
+  const enTel = "Las respuestas siguen en este teléfono: no borre los datos del navegador. ";
+  const otra = enviando ? "Se volverá a intentar sola cuando haya señal, o toque «Enviar» otra vez."
+                        : "Busque señal y toque «Guardar respuestas» otra vez.";
+  try {
+    recogerCampos();
+    if(enviando) S.terminada = true;
+    guardarEnTelefono();
+    const r = await subir(id, true);
+    if(r.faltan.length){
+      const lista = r.faltan.slice(0, 4).join(", ") + (r.faltan.length > 4 ? ` y ${r.faltan.length - 4} más` : "");
+      fallo = {id, texto: `No quedó bien guardado: ${lista}. ${enTel}${otra}`};
+    }
+  } catch(err){
+    let por = "No hay conexión con el servidor. ";
+    if(err.name === "QuotaExceededError"){ fallo = {id, texto: "El teléfono no tiene espacio para guardar. Libere espacio y vuelva a intentar, sin cerrar esta página."}; }
+    else {
+      if(err.estado === 409) fallo = {id, texto: err.message + ". Ya no admite cambios."};
+      else {
+        if(err.estado) por = `El servidor no la recibió: ${err.message}. `;
+        fallo = {id, texto: por + enTel + otra};
+      }
+    }
+  }
+  ocupado = null;
+  pintarSincro(); pintarEstado();
 }
 
 /* -------------------------------- El dibujo -------------------------------- */
@@ -807,12 +967,8 @@ function conectarCampos(){
   $$('input[name=ident]').forEach(r => r.onchange = () => { S.datos.identidad = r.value; guardar(); });
   $$("[data-r]").forEach(el => el.oninput = () => { S.respuestas[el.dataset.r] = el.value; ajustar(el); guardar(); });
 
-  $("#f-enviar").onclick = async () => {
-    S.terminada = true; guardar(true);
-    await sincronizar();
-    const quedan = leerJSON(LS_PENDIENTES, []).length;
-    aviso(quedan ? "Guardada. Se enviará cuando haya señal." : "¡Enviada!");
-  };
+  $("#f-guardar").onclick = () => guardarOEnviar("guardando");
+  $("#f-enviar").onclick = () => guardarOEnviar("enviando");
   $("#f-nueva").onclick = () => { guardar(true); arrancarEntrevista(); };
 }
 
@@ -821,6 +977,7 @@ function conectarCampos(){
 function abrirMenu(){
   const locales = leerJSON(LS_ENTREVISTAS, {});
   const pendientes = new Set(leerJSON(LS_PENDIENTES, []));
+  const comprobadas = confirmadas();
   const lista = Object.values(locales).sort((a,b) => (b.actualizada||"").localeCompare(a.actualizada||""));
   $("#lista-locales").innerHTML = lista.length ? lista.map(e=>{
     const hechas = Object.values(e.respuestas||{}).filter(v => String(v).trim()).length;
@@ -829,7 +986,9 @@ function abrirMenu(){
         <b style="font-size:14.5px">${esc(e.codigo)}</b>
         <div style="font-size:12.5px;color:var(--suave)">
           ${esc(e.datos?.municipio || "sin municipio")} · ${hechas} respuestas ·
-          ${(e.dibujo?.personas||[]).length} personas ${pendientes.has(e.id) ? "· <b>por enviar</b>" : "· enviada"}
+          ${(e.dibujo?.personas||[]).length} personas ${e.terminada
+            ? (pendientes.has(e.id) ? "· <b>por enviar</b>" : comprobadas[e.id]?.enviada ? "· enviada ✓" : "· <b>envío sin comprobar</b>")
+            : "· <b>sin enviar</b>"}
         </div>
       </div>
       <button class="btn chico" data-abrir="${e.id}">Abrir</button>
@@ -874,7 +1033,9 @@ async function init(){
 
   const t = leerJSON(LS_ENTREVISTAS, {});
   const ultima = localStorage.getItem(LS_ACTUAL);
-  if(ultima && t[ultima] && !t[ultima].terminada && t[ultima].consentimiento?.acepta){
+  // También vuelve a abrir la que se tocó Enviar pero todavía no ha llegado
+  const sinLlegar = leerJSON(LS_PENDIENTES, []).includes(ultima);
+  if(ultima && t[ultima] && (!t[ultima].terminada || sinLlegar) && t[ultima].consentimiento?.acepta){
     S = reparar(t[ultima]);
     pintarValores(); mostrar("form"); irA(S.paso || 0);
   } else {

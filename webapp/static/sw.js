@@ -1,12 +1,12 @@
 /* Service worker: guarda la app en el teléfono para que abra sin señal.
    Las peticiones a /api nunca se cachean; de eso se encarga la cola de envío. */
 
-const CACHE = "uc-familia-v8";
+const CACHE = "uc-familia-v9";
 
 // Lo indispensable para que la app abra sin señal: son archivos pequeños.
 // VERSION debe coincidir con el ?v= de index.html y consentimiento.html: al
 // cambiar los archivos se suben los tres juntos y también CACHE.
-const VERSION = "20261028";
+const VERSION = "20261201";
 const BASICOS = [
   "/", `/static/css/app.css?v=${VERSION}`, `/static/js/app.js?v=${VERSION}`, `/static/js/dibujo.js?v=${VERSION}`,
   "/static/img/ucaldas.png", "/static/manifest.json", "/consentimiento"

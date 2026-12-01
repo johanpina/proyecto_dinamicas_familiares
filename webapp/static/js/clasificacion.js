@@ -1112,7 +1112,8 @@ const Clasificacion = (() => {
 /* ------------------------------ pestañas del panel ------------------------------ */
 
 (() => {
-  const tabs = {entrevistas: $("#tab-entrevistas"), clasificacion: $("#tab-clasificacion")};
+  const tabs = {entrevistas: $("#tab-entrevistas"), clasificacion: $("#tab-clasificacion"),
+                caracterizacion: $("#tab-caracterizacion")};
   function mostrar(cual){
     for(const [k, b] of Object.entries(tabs)){
       b.setAttribute("aria-selected", String(k === cual));
@@ -1120,10 +1121,12 @@ const Clasificacion = (() => {
     }
     try{ localStorage.setItem("uc_pestana", cual); }catch(e){}
     if(cual === "clasificacion") Clasificacion.abrir();
+    if(cual === "caracterizacion") Caracterizacion.abrir();
   }
   tabs.entrevistas.onclick = () => mostrar("entrevistas");
   tabs.clasificacion.onclick = () => mostrar("clasificacion");
+  tabs.caracterizacion.onclick = () => mostrar("caracterizacion");
   let guardada = null;
   try{ guardada = localStorage.getItem("uc_pestana"); }catch(e){}
-  if(guardada === "clasificacion" && token) mostrar("clasificacion");
+  if((guardada === "clasificacion" || guardada === "caracterizacion") && token) mostrar(guardada);
 })();
