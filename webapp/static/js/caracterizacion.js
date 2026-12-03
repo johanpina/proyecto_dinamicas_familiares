@@ -31,10 +31,14 @@ const Caracterizacion = (() => {
 
   /* --------------------------------- filtros --------------------------------- */
 
+  // Los filtros salen de la pantalla, salvo cuando se arma una imagen con otros (`fijos`)
+  let fijos = null;
+  const fv = k => fijos ? (fijos[k] ?? "") : k === "borradores" ? $("#ca-borradores").checked : $("#ca-" + k).value;
+
   function enCampo(sinTipo){
-    const m = $("#ca-municipio").value, z = $("#ca-zona").value, i = $("#ca-identidad").value;
-    const t = sinTipo ? "" : $("#ca-tipo").value, rv = sinTipo ? "" : $("#ca-revision").value;
-    const b = $("#ca-borradores").checked, cf = sinTipo ? "" : $("#ca-confianza").value;
+    const m = fv("municipio"), z = fv("zona"), i = fv("identidad");
+    const t = sinTipo ? "" : fv("tipo"), rv = sinTipo ? "" : fv("revision");
+    const b = fv("borradores"), cf = sinTipo ? "" : fv("confianza");
     return filas.filter(f => {
       const r = R(f);
       if(!b && f.estado === "borrador") return false;
@@ -89,14 +93,14 @@ const Caracterizacion = (() => {
 
   // «5 familias», «12 mujeres», «1 persona»: según la pregunta y el filtro
   function sujeto(n){
-    const i = P().unidad === "personas" ? $("#ca-identidad").value : null;
+    const i = P().unidad === "personas" ? fv("identidad") : null;
     const [uno, varios] = i === null ? ["familia", "familias"]
       : ({Mujer:["mujer", "mujeres"], Hombre:["hombre", "hombres"]})[i] || ["persona", "personas"];
     return `${n} ${n === 1 ? uno : varios}`;
   }
 
   function frase(lista, con){
-    const m = $("#ca-municipio").value, z = $("#ca-zona").value, i = $("#ca-identidad").value, t = $("#ca-tipo").value;
+    const m = fv("municipio"), z = fv("zona"), i = fv("identidad"), t = fv("tipo");
     const porPersona = P().unidad === "personas" && ["Mujer", "Hombre"].includes(i);
     let s = !m ? "En todos los municipios" : m === "—" ? "Sin municipio registrado" : `En ${m}`;
     if(z) s += z === "—" ? ", sin zona registrada" : `, zona ${z.toLowerCase()}`;
@@ -134,6 +138,46 @@ const Caracterizacion = (() => {
 
   /* ---------------------------------- pintar ---------------------------------- */
 
+  // [clave, etiqueta, clase, n, grupo] de cada barra
+  function contar(base){
+    const p = P();
+    // Las subfilas van en el mismo grupo que su categoría
+    const accionesDe = c => (p.marcas || []).filter(m => m.de === c.clave).map(m => ["marca:" + m.clave, m.nombre, "ca-accion", c.grupo]);
+    const sexos = c => c.por_sexo ? SEXOS.map(([x, l]) => [`sexo:${c.clave}:${x}`, l, "ca-accion", c.grupo]) : [];
+    return [...p.categorias.flatMap(c => [[c.clave, c.nombre, "cat", c.grupo], ...sexos(c), ...accionesDe(c)]),
+            ...(p.marcas || []).filter(m => !m.de).map(m => ["marca:" + m.clave, "★ " + m.nombre, "ca-marca"]),
+            ...(p.ia ? [[PEND, nombreDe(PEND), "neutro"]] : []),
+            [REVISAR, "Por revisar", "revisar"], [SIN(), nombreDe(SIN()), "neutro"]]
+      .map(([k, l, c, g]) => [k, l, c, base.filter(f => k.startsWith("marca:") ? R(f).marcas.includes(k.slice(6))
+                                                     : k.startsWith("sexo:") ? enSexo(f, k) : vale(R(f)).includes(k)).length, g])
+      .filter(b => b[3] || b[2] !== "ca-accion");        // las acciones sin casos no ocupan lugar
+  }
+
+  /* Todo lo que va en una imagen: la pregunta, los filtros, la frase, las barras y qué
+     significa cada categoría. Con `filtros` (y `cual`) se arma sin tocar la pantalla. */
+  function resumen(cual, filtros){
+    const antes = [clave, fijos];
+    if(cual) clave = cual;
+    if(filtros) fijos = {borradores:$("#ca-borradores").checked, ...filtros};
+    try{
+      const p = P(), base = enCampo(true), con = base.filter(f => !R(f).valores.includes(SIN())).length;
+      const etiqueta = (k, todas, sin) => { const v = fv(k); return !v ? todas : v === "—" ? sin : v; };
+      return {
+        numero: preguntas.indexOf(p) + 1, total: preguntas.length, seccion: p.seccion, nombre: p.nombre,
+        pregunta: p.pregunta, multiple: p.multiple, ia: p.ia,
+        municipio: etiqueta("municipio", "Todos los municipios", "Sin municipio"),
+        filtros: [fv("zona") && `Zona: ${etiqueta("zona", "", "sin zona")}`,
+                  fv("identidad") && `Participantes: ${etiqueta("identidad", "", "sin dato")}`,
+                  fv("tipo") && `Categoría: ${$("#ca-tipo").selectedOptions[0]?.textContent || fv("tipo")}`,
+                  fv("borradores") ? "Incluye borradores" : "Sin borradores"].filter(Boolean),
+        entrevistas: base.length, con, frase: frase(base, con), barras: contar(base),
+        definiciones: [...p.categorias, ...(p.marcas || []).filter(m => !m.de)].map(c => [c.nombre, c.definicion]),
+      };
+    }finally{ [clave, fijos] = antes; }
+  }
+  const municipios = () => [...new Set(filas.filter(f => $("#ca-borradores").checked || f.estado !== "borrador")
+    .map(f => f.municipio || "—"))].sort((a, b) => (a === "—") - (b === "—") || a.localeCompare(b, "es"));
+
   function pintar(){
     const base = enCampo(true), lista = enCampo(false), t = $("#ca-tipo").value;
     const con = base.filter(f => !R(f).valores.includes(SIN())).length;
@@ -148,16 +192,7 @@ const Caracterizacion = (() => {
     $("#ca-alerta-btn").textContent = $("#ca-revision").value === "revisar" ? "Ver todas" : "Revisar ahora";
 
     // Barras
-    const p = P();
-    const accionesDe = k => (p.marcas || []).filter(m => m.de === k).map(m => ["marca:" + m.clave, m.nombre, "ca-accion"]);
-    const sexos = c => c.por_sexo ? SEXOS.map(([x, l]) => [`sexo:${c.clave}:${x}`, l, "ca-accion"]) : [];
-    const barras = [...p.categorias.flatMap(c => [[c.clave, c.nombre, "cat", c.grupo], ...sexos(c), ...accionesDe(c.clave)]),
-                    ...(p.marcas || []).filter(m => !m.de).map(m => ["marca:" + m.clave, "★ " + m.nombre, "ca-marca"]),
-                    ...(p.ia ? [[PEND, nombreDe(PEND), "neutro"]] : []),
-                    [REVISAR, "Por revisar", "revisar"], [SIN(), nombreDe(SIN()), "neutro"]]
-      .map(([k, l, c, g]) => [k, l, c, base.filter(f => k.startsWith("marca:") ? R(f).marcas.includes(k.slice(6))
-                                                     : k.startsWith("sexo:") ? enSexo(f, k) : vale(R(f)).includes(k)).length, g])
-      .filter(b => b[3] || b[2] !== "ca-accion");        // las acciones sin casos no ocupan lugar
+    const p = P(), barras = contar(base);
     const mayor = Math.max(1, ...barras.map(b => b[3]));
     let grupo = "";
     $("#ca-barras").innerHTML = barras.map(([k, l, c, n, g]) => `${p.categorias.some(x => x.grupo) && (g || "Estado") !== grupo
@@ -447,5 +482,5 @@ const Caracterizacion = (() => {
     }catch(e){ aviso(e.message); }
   }
 
-  return { abrir, quitar };
+  return { abrir, quitar, resumen, municipios, preguntas: () => preguntas, actual: () => clave };
 })();

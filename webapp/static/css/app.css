@@ -310,6 +310,7 @@ dialog::backdrop{background:rgba(20,17,14,.5)}
 .ca-caja-frase{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin:16px 0;padding:14px 16px;
   border-left:4px solid var(--casa);background:var(--superficie-2);border-radius:0 10px 10px 0}
 .ca-caja-frase p{margin:0;flex:1 1 300px;font-size:17px}
+.ca-acciones{display:flex;gap:8px;flex-wrap:wrap;flex:1 1 100%;justify-content:flex-end}
 .ca-barra{display:grid;grid-template-columns:minmax(110px,210px) minmax(0,1fr) 84px;gap:12px;align-items:center;width:100%;
   border:0;background:none;text-align:left;padding:6px 8px;border-radius:8px;cursor:pointer;font-size:15px}
 .ca-barra:hover{background:var(--superficie-2)} .ca-barra[aria-pressed="true"]{background:var(--casa-claro);font-weight:600}

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Panel de revisión — Familia, diversidad y territorio</title>
 <link rel="icon" href="/static/img/ucaldas.png">
-<link rel="stylesheet" href="/static/css/app.css?v=20261203">
+<link rel="stylesheet" href="/static/css/app.css?v=20261203b">
 <style>main{max-width:1140px}</style>
 <!-- ?v=… obliga al navegador a bajar los archivos nuevos tras cada cambio: súbalo al modificarlos -->
 </head>
@@ -160,7 +160,11 @@
 
       <div class="ca-caja-frase">
         <p id="ca-frase" aria-live="polite"></p>
-        <button type="button" class="btn chico" id="ca-copiar">Copiar frase</button>
+        <div class="ca-acciones">
+          <button type="button" class="btn chico" id="ca-copiar">Copiar frase</button>
+          <button type="button" class="btn chico" id="ca-img" title="Pregunta, frase, gráfico y significado de las categorías, con los filtros puestos">🖼 Guardar imagen</button>
+          <button type="button" class="btn chico" id="ca-img-lote" title="Un ZIP con una imagen por pregunta y municipio">🗂 Imágenes por municipio</button>
+        </div>
       </div>
       <div id="ca-barras"></div>
       <details class="cl-tabla-caja"><summary>Qué significa cada categoría</summary><ul id="ca-definiciones"></ul></details>
@@ -237,11 +241,35 @@
   </div>
 </dialog>
 
+<!-- Imágenes de todas las preguntas por municipio -->
+<dialog id="ca-lote" aria-labelledby="ca-lote-titulo">
+  <h2 class="titulo" id="ca-lote-titulo" style="font-size:20px">Imágenes por municipio</h2>
+  <p class="bajada" style="font-size:14.5px">Cada imagen trae la pregunta, el municipio, la frase, el gráfico y qué significa cada categoría. Se descargan juntas en un ZIP.</p>
+  <label class="mini">Preguntas</label>
+  <label class="ca-op"><input type="radio" name="ca-lote-p" id="ca-lote-todas" checked><span><b></b></span></label>
+  <label class="ca-op"><input type="radio" name="ca-lote-p" id="ca-lote-esta"><span><b>Solo la pregunta que está abierta</b></span></label>
+  <label class="mini" style="margin-top:12px">Municipios</label>
+  <label class="ca-op"><input type="checkbox" id="ca-lote-cada" checked><span><b></b></span></label>
+  <label class="ca-op"><input type="checkbox" id="ca-lote-general" checked><span><b>Todos los municipios juntos</b></span></label>
+  <label class="mini" for="ca-lote-carpeta" style="margin-top:12px">Carpetas del ZIP</label>
+  <select id="ca-lote-carpeta">
+    <option value="municipio">Una carpeta por municipio, con sus preguntas</option>
+    <option value="pregunta">Una carpeta por pregunta, con sus municipios</option>
+  </select>
+  <p style="font-size:13.5px;color:var(--suave);margin-top:10px">Filtros que se aplican: <span id="ca-lote-filtros"></span>. Se omiten los municipios sin entrevistas.</p>
+  <p id="ca-lote-estado" style="font-size:14.5px" role="status"></p>
+  <div class="acciones-dlg" style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px">
+    <button class="btn chico" id="ca-lote-no">Cancelar</button>
+    <button class="btn chico pri" id="ca-lote-si">Generar ZIP</button>
+  </div>
+</dialog>
+
 <div class="aviso-flotante" id="aviso"></div>
 
 <script src="/static/js/dibujo.js?v=20261203"></script>
 <script src="/static/js/panel.js?v=20261203"></script>
-<script src="/static/js/caracterizacion.js?v=20261203"></script>
+<script src="/static/js/caracterizacion.js?v=20261203b"></script>
+<script src="/static/js/ca-imagen.js?v=20261203b"></script>
 <script src="/static/js/clasificacion.js?v=20261203"></script>
 </body>
 </html>
