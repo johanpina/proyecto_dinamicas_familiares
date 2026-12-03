@@ -789,7 +789,8 @@ def listar_caracterizacion(u: Usuario = Depends(usuario_actual), s: Session = De
 
 @app.post("/api/caracterizacion/{pregunta}/{ident}")
 def decidir_caracterizacion(pregunta: str, ident: str, cuerpo: dict,
-                            u: Usuario = Depends(usuario_actual), s: Session = Depends(obtener_sesion)):
+                            u: Usuario = Depends(usuario_actual), s: Session = Depends(obtener_sesion),
+                            reintento: bool = False):
     """El equipo confirma o cambia la clasificación. Con `valores` nulo se quita su
     decisión y vuelve a valer la propuesta."""
     p = caracterizacion.POR_CLAVE.get(pregunta)
@@ -821,7 +822,14 @@ def decidir_caracterizacion(pregunta: str, ident: str, cuerpo: dict,
     c.revisada_en = datetime.now(timezone.utc) if valores else None
     _anotar(c, usuario=u.nombre, de=antes["valores"], marcas_de=antes["marcas"],
             a=valores or antes["propuesta"], marcas_a=marcas if valores else antes["propuesta_marcas"], motivo=motivo)
-    s.commit()
+    try:
+        s.commit()
+    except IntegrityError:
+        # Dos guardados a la vez (doble clic, dos personas): la otra fila ya existe, se actualiza esa
+        s.rollback()
+        if reintento:
+            raise HTTPException(409, "Otra persona la estaba guardando al mismo tiempo. Intente de nuevo.")
+        return decidir_caracterizacion(pregunta, ident, cuerpo, u, s, reintento=True)
     return _caracterizacion_json(p, e, c, ia)
 
 
@@ -937,14 +945,17 @@ def exportar_caracterizacion(u: Usuario = Depends(usuario_actual), s: Session = 
         nombres = {c["clave"]: c["nombre"] for c in p["categorias"]} | {
             caracterizacion.SIN_DIBUJO: "Sin dibujo", caracterizacion.SIN_RESPUESTA: "Sin respuesta"}
         marcas = {m["clave"]: m["nombre"] for m in p.get("marcas", [])}
+        por_sexo = {c["clave"] for c in p["categorias"] if c.get("por_sexo")}
         for e in _entrevistas_visibles(u, s):
             if not e.consentimiento:
                 continue
             j = _caracterizacion_json(p, e, dec.get((e.id, p["clave"])), ia.get((e.id, p["clave"])))
             vacio = "Por clasificar" if j["pendiente"] else "Por revisar"
 
+            sexo = {"Mujer": "mujer", "Hombre": "hombre"}.get(e.identidad, "otra identidad o sin dato")
+
             def texto(valores):
-                return " + ".join(nombres.get(v, v) for v in valores) or vacio
+                return " + ".join(nombres.get(v, v) + (f" ({sexo})" if v in por_sexo else "") for v in valores) or vacio
             filas.append([
                 e.codigo, e.municipio, e.zona, e.identidad, e.estado, p["nombre"], texto(j["valores"]),
                 " + ".join(marcas.get(m, m) for m in j["marcas"]), texto(j["propuesta"]),

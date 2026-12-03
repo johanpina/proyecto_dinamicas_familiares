@@ -196,6 +196,9 @@ async function eliminar(){
     if($("#dlg-detalle").open && actual?.id === e.id) $("#dlg-detalle").close();
     porEliminar = null;
     aviso(`Entrevista ${e.codigo} eliminada`);
+    // Las otras pestañas también la tenían cargada
+    Caracterizacion.quitar(e.id);
+    if(!$("#vista-clasificacion").classList.contains("oculto")) Clasificacion.abrir();
     await Promise.all([cargarKpis(), cargarLista()]);
   }catch(err){
     $("#elim-confirmar").disabled = false;

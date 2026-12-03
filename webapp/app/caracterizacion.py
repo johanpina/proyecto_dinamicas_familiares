@@ -117,7 +117,14 @@ def _organizacion(datos: dict) -> dict:
     no_parientes = bool(g & {"vecinos", "amigos", "no_parientes"})
     parientes = g & _FAMILIA
     nucleo = bool(g & {"padres", "conyuge", "hijos"})
-    dos_nucleos = "padres" in g and bool(g & {"conyuge", "hijos"})
+    # «Mamá» e «Hija» en el mismo dibujo casi siempre son los papeles dentro de la familia
+    # (la mamá y su hija), no la mamá y la hija de quien responde. Solo son dos núcleos
+    # (quien responde con sus padres y con sus hijos) si eso se ve: quien responde está
+    # marcada, hay hermanos, o se escribió «mi» en un padre y en un hijo.
+    def con_mi(cual):
+        return any(_plano(p.get("parentesco")).startswith("mi ") for p, x in zip(casa, grupos) if x == cual)
+    dos_nucleos = "padres" in g and ("conyuge" in g or "hijos" in g and (
+        "yo" in grupos or "hermanos" in g or (con_mi("padres") and con_mi("hijos"))))
     otros = "otros" in g or ("hermanos" in g and "padres" not in g) or dos_nucleos
     marcas = ["reconstituida"] if nucleo and any(
         set(_palabras(p.get("parentesco"))) & _RECONSTITUIDA for p in casa) else []
@@ -135,7 +142,37 @@ def _organizacion(datos: dict) -> dict:
                           "Hay un núcleo y además otros parientes.", marcas=marcas)
     que = " y ".join(t for k, t in (("conyuge", "pareja"), ("hijos", "hijos"), ("padres", "padres"),
                                     ("hermanos", "hermanos")) if k in g)
-    return _propuesta(["nuclear"], f"Solo hay {que}, sin otros parientes.", marcas=marcas)
+    if "conyuge" in g:
+        return _propuesta(["nuclear"], f"Solo hay {que}, sin otros parientes.", marcas=marcas)
+    padres = [p for p, x in zip(casa, grupos) if x == "padres"]
+    if len(padres) > 1:
+        return _propuesta(["nuclear"], f"Ambos padres con {'sus hijos' if g - {'padres'} else 'quien responde'}, "
+                                       "sin otros parientes.", marcas=marcas)
+    # Un solo padre o madre: monoparental. Si no se dibujó, quien responde es quien tiene a los hijos.
+    if padres:
+        sexo, quien = _sexo(padres[0]), f"«{str(padres[0].get('parentesco')).strip()}»"
+    else:
+        identidad = str(((datos or {}).get("datos") or {}).get("identidad") or "")
+        sexo, quien = {"Mujer": "f", "Hombre": "m"}.get(identidad), "quien responde"
+    if not sexo:
+        return _propuesta(alerta=f"Es monoparental ({que}, sin pareja), pero no se sabe si la jefatura es femenina "
+                                 f"o masculina: {quien}" + (" no dijo si es mujer u hombre." if not padres else "."))
+    razon = (f"Solo está {quien} con sus hijos, sin pareja ni otros parientes." if padres else
+             f"Quien responde ({identidad.lower()}) vive con sus hijos, sin pareja ni otros parientes.")
+    return _propuesta([f"monoparental_{sexo}"], razon, marcas=marcas)
+
+
+_MUJER = {"mama", "madre", "mami", "mamita", "madrastra"}
+_HOMBRE = {"papa", "padre", "papi", "papito", "padrastro"}
+
+
+def _sexo(persona: dict) -> str | None:
+    ps = set(_palabras(persona.get("parentesco")))
+    if ps & _MUJER:
+        return "f"
+    if ps & _HOMBRE:
+        return "m"
+    return {"mujer": "f", "nina": "f", "hombre": "m", "nino": "m"}.get(persona.get("figura"))
 
 
 # ------------------------------ 2. red de apoyo ------------------------------
@@ -255,7 +292,11 @@ PREGUNTAS: list[dict] = [
                  "definicion": "Hay padrastro, madrastra, hijastros o hermanastros en la casa.",
                  "frase": ["es reconstituida", "son reconstituidas"]}],
      "categorias": [
-         _tipo("nuclear", "Nuclear", "Tiene cónyuge y/o hijo(a), sin otros parientes ni no-parientes."),
+         _tipo("nuclear", "Nuclear", "Pareja con o sin hijos, o ambos padres con sus hijos, sin otros parientes ni no-parientes."),
+         _tipo("monoparental_f", "Monoparental con jefatura femenina",
+               "Una madre sin pareja en la casa, con sus hijos, sin otros parientes ni no-parientes."),
+         _tipo("monoparental_m", "Monoparental con jefatura masculina",
+               "Un padre sin pareja en la casa, con sus hijos, sin otros parientes ni no-parientes."),
          _tipo("unipersonal", "Unipersonal", "Hogar de una sola persona."),
          _tipo("extenso", "Extenso", "Tiene núcleo conyugal/filial + otros parientes, sin no-parientes."),
          _tipo("sin_nucleo", "Familiar sin núcleo", "Sin cónyuge ni hijo, pero con parientes colaterales."),

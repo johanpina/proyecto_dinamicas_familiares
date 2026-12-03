@@ -20,6 +20,14 @@ const Caracterizacion = (() => {
   const vale = r => r.valores.length ? r.valores : [r.pendiente ? PEND : REVISAR];
   const urge = r => r.desactualizada || (!r.equipo && !r.pendiente && (!r.valores.length || !!r.alerta));
   const porIA = f => preguntas.filter(p => p.ia && f.resultados[p.clave].pendiente).map(p => p.clave);
+  // «Quien responde» se separa según quien respondió la entrevista
+  const SEXOS = [["Mujer", "Mujer", ["mujer", "mujeres"]], ["Hombre", "Hombre", ["hombre", "hombres"]],
+                 ["Otra", "Otra identidad o sin dato", ["persona de otra identidad o sin dato", "personas de otra identidad o sin dato"]]];
+  const sexoDe = f => ["Mujer", "Hombre"].includes(f.identidad) ? f.identidad : "Otra";
+  const porSexo = k => !!P().categorias.find(c => c.clave === k)?.por_sexo;
+  const nombreEn = (v, f) => nombreDe(v) + (porSexo(v) ? ` (${SEXOS.find(x => x[0] === sexoDe(f))[1].toLowerCase()})` : "");
+  // «sexo:yo:Mujer» → la categoría y el sexo de quien respondió
+  const enSexo = (f, t) => { const [, k, x] = t.split(":"); return vale(R(f)).includes(k) && sexoDe(f) === x; };
 
   /* --------------------------------- filtros --------------------------------- */
 
@@ -33,7 +41,8 @@ const Caracterizacion = (() => {
       if(m && (f.municipio || "—") !== m) return false;
       if(z && (f.zona || "—") !== z) return false;
       if(i && (f.identidad || "—") !== i) return false;
-      if(t && !(vale(r).includes(t) || (t.startsWith("marca:") && r.marcas.includes(t.slice(6))))) return false;
+      if(t && !(vale(r).includes(t) || (t.startsWith("marca:") && r.marcas.includes(t.slice(6)))
+                || (t.startsWith("sexo:") && enSexo(f, t)))) return false;
       if(cf && r.confianza !== cf) return false;
       if(rv === "revisar" && !urge(r)) return false;
       if(rv === "propuesta" && (r.equipo || !r.valores.length || r.valores.includes(SIN()))) return false;
@@ -61,7 +70,8 @@ const Caracterizacion = (() => {
   function llenarTipos(){
     const p = P(), el = $("#ca-tipo"), antes = el.value;
     el.innerHTML = `<option value="">Todas las categorías</option>` +
-      p.categorias.map(c => `<option value="${c.clave}">${esc(c.nombre)}</option>`).join("") +
+      p.categorias.map(c => `<option value="${c.clave}">${esc(c.nombre)}</option>` + (c.por_sexo ? SEXOS.map(([x, l]) =>
+        `<option value="sexo:${c.clave}:${x}">· ${esc(c.nombre)}: ${esc(l.toLowerCase())}</option>`).join("") : "")).join("") +
       (p.ia ? `<option value="${PEND}">Por clasificar con IA</option>` : "") +
       (p.marcas || []).map(m => `<option value="marca:${m.clave}">${m.de ? "· " : "★ "}${esc(m.nombre)}</option>`).join("") +
       `<option value="${REVISAR}">Por revisar</option><option value="${SIN()}">${nombreDe(SIN())}</option>`;
@@ -99,6 +109,11 @@ const Caracterizacion = (() => {
     if(t === PEND) return s + v(n(t), "está", "están") + " por clasificar con IA.";
     if(t === SIN()) return s + (P().ia ? v(n(t), "no respondió", "no respondieron") + " esta pregunta." : v(n(t), "no tiene", "no tienen") + " dibujo.");
     const de = P().ia ? ` (de ${con} que respondieron).` : ` (de ${con} con dibujo).`;
+    if(t.startsWith("sexo:")){
+      const [, kc, x] = t.split(":"), c = P().categorias.find(y => y.clave === kc), k = lista.filter(f => enSexo(f, t)).length;
+      const [uno, varios] = SEXOS.find(y => y[0] === x)[2];
+      return s + `${k} ${k === 1 ? uno : varios} ${k === 1 ? c.frase[0] : c.frase[1]}` + de;
+    }
     if(t.startsWith("marca:")){
       const c = P().marcas.find(x => x.clave === t.slice(6)), k = lista.filter(f => R(f).marcas.includes(c.clave)).length;
       const madre = c.de && P().categorias.find(x => x.clave === c.de);
@@ -135,12 +150,13 @@ const Caracterizacion = (() => {
     // Barras
     const p = P();
     const accionesDe = k => (p.marcas || []).filter(m => m.de === k).map(m => ["marca:" + m.clave, m.nombre, "ca-accion"]);
-    const barras = [...p.categorias.flatMap(c => [[c.clave, c.nombre, "cat", c.grupo], ...accionesDe(c.clave)]),
+    const sexos = c => c.por_sexo ? SEXOS.map(([x, l]) => [`sexo:${c.clave}:${x}`, l, "ca-accion"]) : [];
+    const barras = [...p.categorias.flatMap(c => [[c.clave, c.nombre, "cat", c.grupo], ...sexos(c), ...accionesDe(c.clave)]),
                     ...(p.marcas || []).filter(m => !m.de).map(m => ["marca:" + m.clave, "★ " + m.nombre, "ca-marca"]),
                     ...(p.ia ? [[PEND, nombreDe(PEND), "neutro"]] : []),
                     [REVISAR, "Por revisar", "revisar"], [SIN(), nombreDe(SIN()), "neutro"]]
       .map(([k, l, c, g]) => [k, l, c, base.filter(f => k.startsWith("marca:") ? R(f).marcas.includes(k.slice(6))
-                                                                           : vale(R(f)).includes(k)).length, g])
+                                                     : k.startsWith("sexo:") ? enSexo(f, k) : vale(R(f)).includes(k)).length, g])
       .filter(b => b[3] || b[2] !== "ca-accion");        // las acciones sin casos no ocupan lugar
     const mayor = Math.max(1, ...barras.map(b => b[3]));
     let grupo = "";
@@ -153,6 +169,8 @@ const Caracterizacion = (() => {
       </button>`).join("");
     $$("#ca-barras [data-tipo]").forEach(b => b.onclick = () => {
       $("#ca-tipo").value = $("#ca-tipo").value === b.dataset.tipo ? "" : b.dataset.tipo;
+      // La barra cuenta sin los filtros de revisión y confianza: la lista tiene que mostrar lo mismo
+      $("#ca-revision").value = ""; $("#ca-confianza").value = "";
       cuantas = TANDA; pintar();
       $(`#ca-barras [data-tipo="${CSS.escape(b.dataset.tipo)}"]`)?.focus();
     });
@@ -167,7 +185,9 @@ const Caracterizacion = (() => {
     $$("#ca-fichas [data-cambiar]").forEach(b => b.onclick = () => abrirCambio(b.dataset.cambiar));
     $$("#ca-fichas [data-confirmar]").forEach(b => b.onclick = () => {
       const r = R(filas.find(f => f.id === b.dataset.confirmar));
-      guardar(b.dataset.confirmar, {valores:r.valores, marcas:r.marcas, motivo:r.motivo || ""}, "Clasificación confirmada");
+      b.disabled = true;
+      guardar(b.dataset.confirmar, {valores:r.valores, marcas:r.marcas, motivo:r.motivo || ""}, "Clasificación confirmada")
+        .then(ok => { if(!ok) b.disabled = false; });
     });
     pintarGlobo();
     pintarIA();
@@ -191,7 +211,7 @@ const Caracterizacion = (() => {
         ${f.estado === "borrador" ? `<span class="etiqueta et-borrador">borrador</span>` : ""}</div>
       ${dato}
       <div class="ca-pie">
-        <div class="ca-tipo">${vale(r).map(v => `<strong>${esc(nombreDe(v))}</strong>`).join(" + ")}
+        <div class="ca-tipo">${vale(r).map(v => `<strong>${esc(nombreEn(v, f))}</strong>`).join(" + ")}
           ${r.marcas.map(m => `<em>${esc(marca(m))}</em>`).join("")}
           <small>${r.equipo
             ? `${r.cambiada ? "Cambiada" : "Confirmada"} por ${esc(r.revisada_por)}${r.motivo ? `: ${esc(r.motivo)}` : ""}${r.cambiada && propuso ? ` · antes: ${esc(propuso)}` : ""}`
@@ -245,8 +265,10 @@ const Caracterizacion = (() => {
   }
 
   async function pedirIA(f, cuerpo){
+    const desde = Date.now();
     const r = await api(`/caracterizacion-ia/${encodeURIComponent(f.id)}`, {method:"POST", body:JSON.stringify(cuerpo || {})});
-    Object.assign(f.resultados, r.resultados);
+    // Lo que el equipo guardó mientras respondía la IA es más nuevo que esta respuesta
+    for(const [k, v] of Object.entries(r.resultados)) if(!((f.tocada || {})[k] > desde)) f.resultados[k] = v;
     return r.errores;
   }
 
@@ -301,10 +323,11 @@ const Caracterizacion = (() => {
     let grupo = "";
     const marcaHtml = m => `
       <label class="ca-op ${m.de ? "ca-accion" : "ca-marca"}"><input type="checkbox" name="ca-marca" value="${m.clave}" data-de="${m.de || ""}" ${r.marcas.includes(m.clave) ? "checked" : ""}>
-        <span><b>${m.de ? "" : "★ "}${esc(m.nombre)}</b>${m.de ? "" : `<small>${esc(m.definicion)} Es una marca aparte.</small>`}</span></label>`;
+        <span><b>${m.de ? "" : "★ "}${esc(m.nombre)}</b>${m.de ? "" : `<small>${esc(m.definicion)} Se marca además ${p.ia ? "de una categoría" : "del tipo de familia"}${p.ia ? "" : " (por ejemplo, Nuclear + Reconstituida)"}.</small>`}</span></label>`;
     $("#ca-dlg-opciones").innerHTML = p.categorias.map(c => `${c.grupo && c.grupo !== grupo ? `<h4 class="ca-grupo">${esc(grupo = c.grupo)}</h4>` : ""}
       <label class="ca-op"><input type="${tipo}" name="ca-op" value="${c.clave}" ${r.valores.includes(c.clave) ? "checked" : ""}>
-        <span><b>${esc(c.nombre)}</b><small>${esc(c.definicion)}</small></span></label>` +
+        <span><b>${esc(c.nombre)}</b><small>${esc(c.definicion)}${c.por_sexo
+          ? ` En el panel se cuenta como ${esc(SEXOS.find(x => x[0] === sexoDe(f))[1].toLowerCase())}, según quien respondió.` : ""}</small></span></label>` +
       (p.marcas || []).filter(m => m.de === c.clave).map(marcaHtml).join("")).join("") +
       (p.marcas || []).filter(m => !m.de).map(marcaHtml).join("");
     // Una acción marca su categoría; quitar la categoría quita sus acciones
@@ -330,25 +353,49 @@ const Caracterizacion = (() => {
     const de = n => $$(`#ca-dlg-opciones [name=${n}]:checked`).map(x => x.value);
     const valores = de("ca-op");
     if(!valores.length){
-      $("#ca-dlg-error").textContent = "Elija una categoría."; $("#ca-dlg-error").classList.remove("oculto"); return;
+      const m = $$(`#ca-dlg-opciones [name=ca-marca]:checked`).find(x => !x.dataset.de);
+      $("#ca-dlg-error").textContent = m
+        ? `«${m.closest("label").querySelector("b").textContent.replace("★ ", "")}» va junto a ${P().ia ? "una categoría" : "un tipo de familia"}: elija también ${P().ia ? "la categoría" : "el tipo (por ejemplo, Nuclear + Reconstituida)"}.`
+        : `Elija ${P().ia ? "una categoría" : "un tipo de familia"}.`;
+      $("#ca-dlg-error").classList.remove("oculto"); $("#ca-dlg-error").scrollIntoView({block:"nearest"}); return;
     }
-    if(await guardar(editando, {valores, marcas:de("ca-marca"), motivo:$("#ca-dlg-motivo").value}, "Clasificación guardada"))
-      $("#ca-dlg").close();
+    const b = $("#ca-dlg-si"); b.disabled = true; b.textContent = "Guardando…";
+    const ok = await guardar(editando, {valores, marcas:de("ca-marca"), motivo:$("#ca-dlg-motivo").value}, "Clasificación guardada");
+    b.disabled = false; b.textContent = "Guardar";
+    if(ok) $("#ca-dlg").close();
   }
 
-  async function guardar(id, cuerpo, mensaje){
+  let enVuelo = Promise.resolve();      // abrir() espera a que terminen los guardados
+  function guardar(id, cuerpo, mensaje){
+    const hecho = guardarYa(id, cuerpo, mensaje);
+    enVuelo = enVuelo.then(() => hecho);
+    return hecho;
+  }
+  async function guardarYa(id, cuerpo, mensaje){
     const k = clave;
     try{
       const r = await api(`/caracterizacion/${k}/${encodeURIComponent(id)}`, {method:"POST", body:JSON.stringify(cuerpo)});
+      // Se comprueba que quedó lo que se pidió, no solo que el servidor respondió
+      if(cuerpo.valores ? !r.equipo || [...r.valores].sort().join() !== [...cuerpo.valores].sort().join() : r.equipo)
+        throw new Error("El servidor no confirmó el cambio. Intente de nuevo.");
       const f = filas.find(x => x.id === id);
-      if(f) f.resultados[k] = r;
+      if(f){ f.resultados[k] = r; (f.tocada ||= {})[k] = Date.now(); }
       aviso(mensaje); pintar();
       return true;
     }catch(e){
       if($("#ca-dlg").open){ $("#ca-dlg-error").textContent = e.message; $("#ca-dlg-error").classList.remove("oculto"); }
-      else aviso(e.message);
+      else aviso(`No se guardó: ${e.message}`);
       return false;
     }
+  }
+
+  // Una entrevista eliminada desde el detalle sale de la lista sin recargar
+  function quitar(id){
+    const i = filas.findIndex(f => f.id === id);
+    if(i < 0) return;
+    filas.splice(i, 1);
+    if($("#ca-dlg").open && editando === id) $("#ca-dlg").close();
+    if(preguntas.length) pintar();
   }
 
   /* ---------------------------------- abrir ---------------------------------- */
@@ -378,13 +425,15 @@ const Caracterizacion = (() => {
     $("#ca-dlg-no").onclick = () => $("#ca-dlg").close();
     $("#ca-dlg-si").onclick = guardarCambio;
     $("#ca-dlg-volver").onclick = async () => {
-      if(await guardar(editando, {valores:null}, "Vuelve a valer la propuesta")) $("#ca-dlg").close();
+      if(!confirm("Se borra lo que decidió el equipo en esta pregunta y vuelve a valer la propuesta automática. ¿Seguir?")) return;
+      if(await guardar(editando, {valores:null}, "Se quitó la decisión del equipo")) $("#ca-dlg").close();
     };
   }
 
   async function abrir(){
     if(!conectada){ conectar(); conectada = true; }
     try{
+      await enVuelo;
       const r = await api("/caracterizacion");
       if(lote) return;                  // no reemplazar las filas a mitad de una clasificación
       preguntas = r.preguntas; filas = r.entrevistas; ia = r.ia;
@@ -398,5 +447,5 @@ const Caracterizacion = (() => {
     }catch(e){ aviso(e.message); }
   }
 
-  return { abrir };
+  return { abrir, quitar };
 })();

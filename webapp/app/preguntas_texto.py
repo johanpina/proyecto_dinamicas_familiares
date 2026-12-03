@@ -6,6 +6,7 @@ anterior queda «por clasificar» otra vez. Lo que decidió el equipo no se toca
 
     frase    cómo se dice en el panel, en singular y plural («[12 mujeres] cuidan…»)
     sola     no se combina con otras categorías
+    por_sexo en el panel se separa según quien respondió la entrevista (mujer / hombre)
     grupo    preguntas con dos partes (quién decide / cómo)
     marcas   detalle aparte; con `de` solo vale dentro de esa categoría
     lote     las preguntas del mismo lote van en una sola consulta
@@ -147,7 +148,7 @@ def _cuidadores(objeto):
         c("papa", "Papá", "El papá (o padrastro).", "el papá"),
         c("ambos", "Ambos padres", "Mamá y papá, o «los padres».", "ambos padres", True),
         cat("yo", "Quien responde", "Dice «yo» sin aclarar si es la mamá, el papá u otro.",
-            f"manifestó que cuida a {objeto}", f"manifestaron que cuidan a {objeto}"),
+            f"manifestó que cuida a {objeto}", f"manifestaron que cuidan a {objeto}", por_sexo=True),
         c("pareja", "Pareja de quien responde", "Esposo(a) o pareja, sin aclarar si es mamá o papá.", "su pareja"),
         c("abuelos", "Abuelos y abuelas", "Abuelos o abuelas.", "los abuelos", True),
         c("otros_familiares", "Otros familiares", "Hijos, hermanos, tíos u otros parientes.", "otros familiares", True),
@@ -194,7 +195,8 @@ def _responsable():
         c("mama", "Mamá", "La mamá (o madrastra).", "la mamá"),
         c("papa", "Papá", "El papá (o padrastro).", "el papá"),
         cat("ambos", "Ambos padres", "Mamá y papá por igual.", "manifestó que la asumen ambos padres", "manifestaron que la asumen ambos padres"),
-        cat("yo", "Quien responde", "Dice «yo».", "manifestó que es la responsable del cuidado", "manifestaron que son las responsables del cuidado"),
+        cat("yo", "Quien responde", "Dice «yo».", "manifestó que es quien asume la mayor responsabilidad",
+            "manifestaron que son quienes asumen la mayor responsabilidad", por_sexo=True),
         c("pareja", "Pareja de quien responde", "Esposo(a) o pareja, sin aclarar si es mamá o papá.", "su pareja"),
         cat("abuelos", "Abuelos y abuelas", "Abuelos o abuelas.", "manifestó que la asumen los abuelos", "manifestaron que la asumen los abuelos"),
         cat("otros_familiares", "Otros familiares", "Hijos, hermanos, tíos u otros parientes.",
@@ -223,15 +225,18 @@ def _apoyos(verbo_uno, verbo_varios, ninguno):
 
 # ---------------------------------- decisiones ----------------------------------
 
-def _decisiones(tema):
-    def q(clave, nombre, definicion, quien, plural=False):
+def _decisiones(tema, no_aplica=None):
+    def q(clave, nombre, definicion, quien, plural=False, **extra):
         v = "deciden" if plural else "decide"
         t = f"{v} {quien} sobre {tema}"
-        return cat(clave, nombre, definicion, f"manifestó que {t}", f"manifestaron que {t}", grupo="Quién decide")
+        return cat(clave, nombre, definicion, f"manifestó que {t}", f"manifestaron que {t}", grupo="Quién decide", **extra)
+    # (nombre, definición, frase en singular, en plural)
+    no_aplica = no_aplica or ("No aplica", "Dice que eso no se hace o no existe en su familia.",
+                              "manifestó que no aplica en su familia", "manifestaron que no aplica en su familia")
     return [
         q("mujer", "Una mujer", "Una mujer: mamá, esposa, abuela, hija…", "una mujer"),
         q("hombre", "Un hombre", "Un hombre: papá, esposo, abuelo, hijo…", "un hombre"),
-        q("yo", "Quien responde", "Dice «yo» o «decido yo».", "quien responde"),
+        q("yo", "Quien responde", "Dice «yo» o «decido yo».", "quien responde", por_sexo=True),
         q("pareja", "La pareja", "Los dos: mamá y papá, o la pareja.", "la pareja"),
         q("toda", "Toda la familia", "Todos, entre todos o en familia.", "toda la familia"),
         q("otra_persona", "Otra persona", "Otra persona, o «quien…» sin saber si es hombre o mujer.", "otra persona"),
@@ -239,8 +244,7 @@ def _decisiones(tema):
             f"manifestaron que se dialoga sobre {tema}", grupo="Cómo se decide"),
         cat("una_sola", "Decide una sola persona", "Una persona decide sin consultar, o se nombra solo a una y no se habla de acuerdo.",
             f"manifestó que decide una sola persona sobre {tema}", f"manifestaron que decide una sola persona sobre {tema}", grupo="Cómo se decide"),
-        cat("no_aplica", "No aplica", "Dice que eso no se hace o no existe en su familia.",
-            f"manifestó que no aplica en su familia", f"manifestaron que no aplica en su familia", grupo="Otras", sola=True),
+        cat("no_aplica", *no_aplica, grupo="Otras", sola=True),
         cat("otra", "Otra", "No cabe en las anteriores.", "dio otra respuesta", "dieron otra respuesta", grupo="Otras"),
     ]
 
@@ -287,9 +291,14 @@ PREGUNTAS_TEXTO: list[dict] = [
              _apoyos("recibe apoyo", "reciben apoyo", ("no recibe apoyo", "no reciben apoyo")), marcas=[_VIDAS],
              reglas=["Si dice solo «sí» sin decir de quién, use «otra»."]),
 
+    pregunta("dec_vacaciones", "r6a", _D + "las vacaciones.", "Las vacaciones", "Decisiones", "decisiones",
+             _decisiones("las vacaciones", ("No pueden sacar vacaciones",
+                                            "Dice que en su familia no salen, no pueden salir o no tienen vacaciones.",
+                                            "manifestó que no pueden sacar vacaciones",
+                                            "manifestaron que no pueden sacar vacaciones")),
+             unidad="familias", reglas=_R_DECISIONES),
     *[pregunta(k, c, _D + t + ".", n, "Decisiones", "decisiones", _decisiones(t), unidad="familias", reglas=_R_DECISIONES)
       for k, c, t, n in (
-          ("dec_vacaciones", "r6a", "las vacaciones", "Las vacaciones"),
           ("dec_mercado", "r6b", "la compra del mercado", "La compra del mercado"),
           ("dec_permisos", "r6c", "los permisos", "Los permisos"),
           ("dec_dinero", "r6d", "la distribución del dinero", "La distribución del dinero"),
