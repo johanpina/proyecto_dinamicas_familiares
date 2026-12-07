@@ -148,7 +148,7 @@ decidir, la familia queda **por revisar a mano** con su motivo. El equipo puede 
 cualquiera; solo esa decisión se guarda (tabla `caracterizaciones`, que se crea sola). Si el dibujo
 cambia después, la ficha vuelve a pedir revisión. Por defecto no se cuentan los borradores.
 
-Las 19 preguntas de texto libre las clasifica la IA (`app/caracterizador.py`), con las categorías de
+Las 20 preguntas de texto libre las clasifica la IA (`app/caracterizador.py`), con las categorías de
 `app/preguntas_texto.py`: se clasifican solas al enviar una entrevista, o con «Clasificar con IA» en el
 panel para las que ya estaban. Son hasta cuatro consultas por entrevista. Todas se pueden cambiar a
 mano. Si se cambian las categorías o reglas de una pregunta, hay que subir su `version`. A OpenAI van

@@ -260,6 +260,45 @@ _R_DECISIONES = [
 
 _D = "Cuéntenos quién decide y cómo se ponen de acuerdo en "
 
+# ---------------------------------- prospectiva ----------------------------------
+# Categorías armadas a partir de lo que respondieron las familias (diciembre de 2026).
+
+def _imagina(clave, nombre, definicion, como, **extra):
+    return cat(clave, nombre, definicion, f"se imagina a su familia {como}", f"se imaginan a su familia {como}", **extra)
+
+
+_FUTURO = [
+    _imagina("unida", "Unida", "Más unida, junta, con mejores relaciones o más tiempo compartido.", "unida"),
+    _imagina("economia", "Estabilidad económica", "Con mejor economía, sin depender de otros, sin pasar necesidades.",
+             "con estabilidad económica"),
+    _imagina("vivienda", "Vivienda propia", "Con casa o apartamento propio, o con la casa terminada.", "con vivienda propia"),
+    _imagina("estudios", "Estudios y profesión", "Integrantes graduados, estudiando, profesionales o terminando el colegio.",
+             "con integrantes estudiando o graduados"),
+    _imagina("trabajo", "Trabajo o negocio propio", "Con empleo, mejor trabajo, empresa, tienda u otro negocio.",
+             "con trabajo o negocio propio"),
+    _imagina("salud", "Con salud y con vida", "Que todos tengan salud, que sigan vivos, que nadie falte.", "con salud y con vida"),
+    _imagina("bienestar", "Feliz y tranquila", "Felicidad, tranquilidad, amor, calma, menos preocupaciones.", "feliz y tranquila"),
+    _imagina("progreso", "Saliendo adelante", "Progresando, prosperando, saliendo adelante o con metas cumplidas, sin más detalle.",
+             "saliendo adelante"),
+    _imagina("independencia", "Integrantes independientes", "Alguien se independiza, se va de la casa o forma su propio hogar.",
+             "con integrantes que se independizan"),
+    _imagina("crece", "Más integrantes", "Llegan hijos, nietos, parejas u otras personas; la familia crece.", "con más integrantes"),
+    _imagina("cuidado", "Cuidándose entre sí", "Apoyando o cuidando a padres, mayores, hermanos u otros integrantes.",
+             "cuidándose entre sí"),
+    _imagina("otro_lugar", "Viviendo en otro lugar", "En otro barrio, municipio, ciudad o país.", "viviendo en otro lugar"),
+    _imagina("igual", "Igual que ahora", "Seguir como están, sin cambios.", "igual que ahora", sola=True),
+    _imagina("distanciada", "Distanciada o dividida", "Más separada, dividida o distante.", "distanciada o dividida"),
+    cat("no_proyecta", "No se proyecta", "Dice que no se imagina el futuro o que vive el presente.",
+        "no se proyecta a futuro", "no se proyectan a futuro", sola=True),
+    cat("otra", "Otra", "No cabe en las anteriores.", "dio otra respuesta", "dieron otra respuesta"),
+]
+_R_FUTURO = [
+    "Lo que la persona desea («ojalá», «quisiera», «espero») cuenta igual que lo que predice.",
+    "Ponga todas las que nombre: «unidos, con casa propia y yo graduada» va en «unida», «vivienda» y «estudios».",
+    "«Salir adelante», «progresar» o «cumplir metas» van en «progreso» solo si no dice en qué; si lo dice, use esas categorías.",
+    "«Igual que ahora» es solo cuando dice que seguirán como están; «seguir unidos como ahora» va en «unida».",
+]
+
 PREGUNTAS_TEXTO: list[dict] = [
     pregunta("movilidad", "r1b", "Si en los últimos 5 años llegaron o salieron personas, ¿qué ha pasado en su familia?",
              "Movilidad y vidas vinculadas", "Movilidad", "apoyos", _MOVILIDAD, marcas=[_VIDAS],
@@ -309,5 +348,8 @@ PREGUNTAS_TEXTO: list[dict] = [
              "fundamentales para que su familia salga adelante?", "Personas y espacios fundamentales", "Apoyos", "apoyos",
              _apoyos("manifestó que ha sido fundamental el apoyo", "manifestaron que ha sido fundamental el apoyo",
                      ("no nombró apoyos fundamentales", "no nombraron apoyos fundamentales")), marcas=[_VIDAS]),
+
+    pregunta("futuro", "r8a", "Pensando en el futuro, ¿cómo imagina a su familia en 5 años?",
+             "Prospectiva: cómo se ven las familias en el futuro", "Prospectiva", "futuro", _FUTURO, reglas=_R_FUTURO),
 ]
 LOTES = list(dict.fromkeys(p["lote"] for p in PREGUNTAS_TEXTO))
